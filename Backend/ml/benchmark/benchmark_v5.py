@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import sys
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -28,12 +27,10 @@ from ml.calibration import (
     compute_ece,
     compute_roc_pr_auc,
     paired_mcnemar_test,
-    sweep_thresholds,
 )
 from ml.data.normalization.url_normalizer import URLNormalizer
-from ml.data.schemas.v3 import DatasetRecordV3
 from ml.data.splitting.disjoint_splitter import DomainDisjointSplitter
-from ml.url_predictor import MockURLPredictor, ONNXURLPredictor, URLBERTPredictor
+from ml.url_predictor import MockURLPredictor
 from tier_2.analyzer import ThreatAnalyzer
 
 logger = logging.getLogger(__name__)
@@ -465,9 +462,7 @@ class BenchmarkV5Evaluator:
 
         # 4-Way Registered-Domain Disjoint Split
         splits, split_manifest = DomainDisjointSplitter.create_4way_split(records, seed=42)
-        train_set = splits["TRAIN"]
         cal_set = splits["CALIBRATION"]
-        val_set = splits["VALIDATION"]
         test_set = splits["FINAL_TEST"]
 
         predictor = MockURLPredictor()
