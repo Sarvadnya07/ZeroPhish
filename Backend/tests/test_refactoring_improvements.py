@@ -176,5 +176,9 @@ def test_phishtank_feed_uses_https(monkeypatch):
     verifier = ThreatFeedAccessVerifier(allow_sample=False)
     with patch.object(verifier, "_safe_fetch", return_value=(b"[]", 200, 1.0)) as fetch:
         report = verifier.verify_phishtank_access()
-        assert fetch.call_args.args[0] == "https://data.phishtank.com/data/online-valid.json"
+        assert fetch.call_args.args[0] == (
+            "https://data.phishtank.com/data/test-key-not-a-real-credential/online-valid.json"
+        )
         assert report.http_status == 200
+        assert report.endpoint_url == "https://data.phishtank.com/data/<redacted>/online-valid.json"
+        assert "test-key-not-a-real-credential" not in report.endpoint_url
