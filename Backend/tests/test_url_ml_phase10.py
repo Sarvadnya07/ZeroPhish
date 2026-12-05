@@ -39,7 +39,7 @@ async def test_cascade_stages_and_telemetry():
 
 @pytest.mark.asyncio
 async def test_cascade_evaluator_architectures_comparison():
-    res = await CascadeEvaluator.evaluate_cascade_architectures(c_fn=10.0, c_fp=1.0, c_ml=0.05)
+    res = await CascadeEvaluator.evaluate_cascade_architectures(c_fn=10.0, c_fp=1.0, c_ml=0.05, allow_sample=True)
 
     assert "Heuristics_Only" in res
     assert "ONNX_Only" in res
