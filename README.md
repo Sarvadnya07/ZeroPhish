@@ -1,733 +1,525 @@
-<div align="center">
+# ZeroPhish
 
-# 🛡️ ZeroPhish
+Browser-focused phishing analysis for Gmail using a Chrome extension, a FastAPI backend, deterministic detection, optional machine-learning inference, and configurable AI analysis.
 
-### Browser-Centric Phishing Detection for Gmail
+Repository: https://github.com/Sarvadnya07/ZeroPhish
 
-Detect suspicious emails using layered heuristics, machine learning, and AI through a Chrome Side Panel.
+## Project status
 
-[![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.141%2B-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
-[![Chrome Extension](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://developer.chrome.com/docs/extensions/)
-[![License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](LICENSE)
+ZeroPhish is an engineering prototype under active development. It is not currently presented as a production-ready security product.
 
-[![CI](https://github.com/Sarvadnya07/ZeroPhish/actions/workflows/ci.yml/badge.svg)](https://github.com/Sarvadnya07/ZeroPhish/actions)
+The repository contains a working codebase for Gmail email-context extraction, a browser side panel, a backend scan API, server-side heuristic analysis, Tier 2 email analysis, optional Tier 3 provider-based AI analysis, a Next.js dashboard, and supporting security and persistence components.
 
-</div>
+Important status distinctions:
 
----
+- The primary email-scanning path is implemented in the Chrome extension and FastAPI gateway.
+- The backend runs its own Tier 1 analysis. Browser-supplied scores are advisory and cannot lower the server's score.
+- Tier 2 email analysis combines deterministic indicators and optional DistilBERT inference. Model inference depends on the model and its dependencies being available.
+- Tier 3 analysis is optional and depends on external provider configuration and availability.
+- Vision analysis and static attachment triage are separate capabilities; they are not equivalent to a full dynamic malware sandbox.
+- The URLBERT/ONNX cascade and its dataset/benchmark infrastructure exist in a separate ML path. They are not established as the normal production gateway scan path and can default to mock predictors when real predictors are not injected.
+- Docker deployment is not currently verified. The latest observed frontend container build fails, and the Compose frontend build context does not match the monorepo paths expected by its Dockerfile.
 
-## Project Status
+Detection results are risk signals for investigation. They are not proof that a message is malicious or safe, and they are not calibrated probabilities of maliciousness.
 
-**Stage:** production-oriented security and reliability hardening.
+## What ZeroPhish does
 
-ZeroPhish is a security-focused phishing detection platform built around a three-tier detection cascade, a canonical FastAPI gateway, a Chrome extension, and a Next.js dashboard. The repository includes automated security, reliability, backend, and frontend validation.
+ZeroPhish is designed to help a user inspect suspicious messages in Gmail without treating one heuristic, model, or external AI provider as the sole decision-maker.
 
-> **Security note:** Detection results are signals for investigation. No phishing detector should be treated as infallible.
+The browser extension extracts the visible email context and presents analysis through a Chrome Manifest V3 side panel. The FastAPI gateway validates the request, performs server-authoritative analysis, coordinates optional analysis layers, and exposes scan status and results. A Next.js dashboard provides the web interface.
 
----
+## Architecture and scan flow
 
-## What Is ZeroPhish?
+The primary email-scanning flow is:
 
-ZeroPhish is a browser-centric phishing detection platform for Gmail. The Chrome extension captures email context and presents the result through a Side Panel while the FastAPI gateway orchestrates layered analysis.
+1. Gmail content is read by the extension's content script when the user requests an analysis.
+2. The extension side panel collects the sender, subject, body text, and links, then performs browser-side heuristic analysis.
+3. The extension submits the scan request to the canonical FastAPI gateway.
+4. The gateway authenticates the caller and validates the input.
+5. The server runs its own Tier 1 heuristic analysis. A client-provided score is advisory; the server uses it only in a way that can corroborate or increase risk, never reduce the server finding.
+6. Tier 2 analyzes email language, sender information, links, domain intelligence, and optional email-model output.
+7. The fusion engine calculates the authoritative partial result and preserves deterministic risk floors when advisory analysis fails or returns a lower score.
+8. Tier 3 can perform contextual AI analysis in background work when a configured provider is available. Its output is validated and remains advisory to the deterministic security controls.
+9. Scan state and results are made available through the gateway APIs and, where configured, persistence, Redis-backed coordination, and Server-Sent Events.
+10. The Next.js dashboard displays scan results and operational views.
 
-```text
-Gmail
-  │
-  ▼
-Chrome Extension
-  │
-  │ Email context
-  ▼
-FastAPI Gateway :8001
-  │
-  ├── Tier 1 — Deterministic heuristics
-  ├── Tier 2 — URL / domain / ML analysis
-  └── Tier 3 — Contextual AI analysis
-          │
-          ▼
-      Final assessment
-          │
-          ├──────────────► SSE
-          │
-          ▼
-     Next.js Dashboard
-```
+Vision analysis is exposed through a separate backend route. The extension can capture a tab screenshot for a visual check, subject to browser permissions and URL checks. This is a separate workflow, not a claim that every email scan automatically performs screenshot analysis.
 
-The architecture deliberately avoids making one model or one external provider the sole detection authority.
+## Detection components
 
----
+### Tier 1: deterministic heuristics
 
-## Why ZeroPhish?
+The extension and backend contain heuristic engines for indicators such as urgency language, suspicious URL structure, IP-address URLs, sender/domain mismatches, and other phishing-related patterns.
 
-Phishing messages can combine deceptive URLs, impersonated domains, social engineering, redirects, suspicious infrastructure, and obfuscated or AI-generated content.
+The backend Tier 1 result is authoritative for the gateway scan. Client-provided Tier 1 data is untrusted input and cannot suppress server-detected risk.
 
-ZeroPhish therefore treats email content, URLs, redirect targets, remote responses, uploaded messages, external intelligence, and AI inputs as untrusted data. Detection is performed through multiple layers so that deterministic signals and deeper analysis can complement one another.
+Relevant code:
 
----
+- Backend/tier_1/engine.py
+- Backend/gateway.py
+- extension/tier1.js
 
-## Core Features
+### Tier 2: email, sender, link, and domain analysis
 
-| Capability | Description |
-|---|---|
-| Gmail Chrome Extension | Manifest V3 extension with a browser Side Panel workflow |
-| Tier 1 Heuristics | Fast deterministic analysis of suspicious email and URL patterns |
-| Tier 2 Analysis | URL/domain analysis, metadata, threat indicators, and ML classification |
-| Tier 3 AI Analysis | Contextual Gemini analysis when configured and available |
-| Three-Tier Cascade | Combines different evidence sources in a single scan flow |
-| Real-Time Updates | Server-Sent Events for live scan progress |
-| SSRF Protection | Outbound destinations and redirects are validated before access |
-| Authentication & RBAC | Protected application routes enforce authentication and role checks |
-| Redis Cache | Optional Redis cache with in-memory fallback |
-| Persistence | SQL-backed repositories when `DATABASE_URL` is configured; in-memory otherwise (state does not survive restart in the default configuration) |
-| Circuit Breaker | Protects external Tier 3 dependency paths from repeated failures |
-| SSE Backpressure | Bounded subscriber queues with slow-consumer handling |
-| Background Task Lifecycle | Tracks asynchronous work and bounds shutdown handling |
-| Webhook Isolation | Webhook dispatch does not block scan finalization |
-| Observability | Health, readiness, metrics, logging, and runtime diagnostics |
+The main email scan path uses Backend/tier_2/analyzer.py. It analyzes linguistic patterns, links, sender-domain signals, and domain-age/intelligence information. The email ML enhancement is optional and is enabled through backend configuration.
 
----
+The email classifier integration is implemented in Backend/tier_2/ml_model.py using Hugging Face Transformers and PyTorch. The model loader checks the local cache first and can attempt a remote model download when the model is not cached. A model load failure is represented as an unknown/degraded prediction rather than being treated as verified safe evidence.
 
-## Detection Pipeline
+Model availability, download success, inference latency, and prediction quality depend on the runtime environment and the selected model.
 
-### Tier 1 — Deterministic Heuristics
+### Tier 3: provider-based AI analysis
 
-The first layer is optimized for fast, explainable signals, including suspicious URL structure, IP-based URLs, urgency indicators, suspicious domains, brand/domain mismatches, and other deterministic phishing indicators implemented by the extension and gateway.
+Backend/tier_3 contains a provider abstraction and routing logic for Gemini, an OpenAI-compatible provider, and Ollama. The default primary provider is Gemini; fallback providers must be configured and available.
 
-### Tier 2 — URL, Domain & ML Analysis
+Tier 3 can add contextual analysis of social engineering, impersonation, urgency, and suspicious intent. The code constructs prompts that identify email content as untrusted data and validates provider output before it enters the result pipeline.
 
-Tier 2 performs deeper analysis such as URL normalization, redirect-aware inspection, domain metadata, threat patterns, and machine-learning classification.
+Tier 3 requires external credentials or a configured local provider. External providers may receive message content for processing. Do not submit private Gmail messages or sensitive personal information unless you have explicit authorization and have reviewed the provider's data-handling terms.
 
-### Tier 3 — Contextual AI Analysis
-
-Tier 3 uses Gemini for contextual analysis when configured. It can assess phishing context, social-engineering signals, suspicious intent, and related evidence. Tier 3 output is constrained by the surrounding security and scoring pipeline rather than being treated as an unrestricted authority.
+### Vision analysis
 
----
+Backend/vision implements image validation and visual analysis support. The extension can capture the current tab for a visual check. The feature depends on the configured vision-capable provider and browser permissions.
 
-## Scoring
+### Attachment analysis
 
-The fused score is computed by `Backend/fusion/engine.py`, which renormalizes
-weights over **whichever tiers actually participated** in the scan. There is no
-single fixed formula; the weight set depends on which tiers produced a result
-(`ESTABLISHED_PROFILES` in that module):
-
-| Participating tiers | T1 | T2 | T3 | Vision |
-|---|---:|---:|---:|---:|
-| T1 + T2 + T3 + Vision | 0.15 | 0.25 | 0.45 | 0.15 |
-| T1 + T2 + T3 | 0.20 | 0.30 | 0.50 | — |
-| T1 + T2 + Vision (T3 failed/absent) | 0.25 | 0.50 | — | 0.25 |
-| T1 + T2 (partial / pre-Tier-3) | 0.40 | 0.60 | — | — |
-
-When a tier fails or is unavailable it is excluded and the remaining weights are
-renormalized to sum to 1.0. A failed advisory tier therefore does not dilute the
-authoritative signal, and `partial_score` (T1+T2 only) uses the 0.40/0.60 profile.
+The EML scanner parses uploaded .eml files and performs static attachment triage. The attachment analyzer uses file signatures, entropy, filename indicators, and macro-like pattern checks.
 
-`ScoringWeights` (T1 0.20 / T2 0.30 / T3 0.50) reported by `/health` is the
-*configured* weighting, i.e. the T1+T2+T3 profile — it is not the computation for
-every scan.
+This is static analysis. It does not execute attachments in an isolated virtual machine and must not be described as a full dynamic malware sandbox.
 
-The current configured verdict ranges are:
+### Separate URL ML and research pipeline
 
-| Score | Verdict |
-|---:|---|
-| `0–29` | SAFE |
-| `30–69` | SUSPICIOUS |
-| `70–100` | CRITICAL |
-| (none) | UNKNOWN — authoritative tiers did not produce a usable result |
+Backend/ml contains URL preprocessing, URLBERT and ONNX predictor implementations, a staged URL detection cascade, dataset ingestion, deduplication, domain-disjoint splitting, snapshot metadata, benchmark tools, and shadow-evaluation components.
 
-`UNKNOWN` is a distinct outcome, not a synonym for SAFE: it is returned when the
-server-authoritative tiers could not evaluate the scan.
+This code is separate from the main gateway email scan path. URLDetectionCascade uses MockURLPredictor instances when predictors are not supplied to its constructor. Real model inference therefore must not be inferred from the existence of the cascade class or benchmark reports alone.
 
-These thresholds are application configuration, not calibrated probabilities of maliciousness.
+Before presenting URL-model performance as a product result, run the cascade with explicitly configured real predictors and a frozen, documented evaluation dataset.
 
----
+## Scoring and interpretation
 
-## Architecture
+The fusion implementation is in Backend/fusion/engine.py.
 
-ZeroPhish uses a layered modular-monolith backend with one canonical API gateway.
+The gateway distinguishes between SAFE, SUSPICIOUS, CRITICAL, and UNKNOWN outcomes. The configured score boundaries are:
 
-```text
-                         ┌─────────────────┐
-                         │  Chrome Gmail   │
-                         │   Extension     │
-                         └────────┬────────┘
-                                  │
-                                  ▼
-                    ┌────────────────────────┐
-                    │ Backend/gateway.py     │
-                    │ Canonical API :8001    │
-                    └───────────┬────────────┘
-                                │
-             ┌──────────────────┼──────────────────┐
-             ▼                  ▼                  ▼
-          Tier 1              Tier 2             Tier 3
-       Heuristics          URL / Domain / ML      Gemini
-             │                  │                  │
-             └──────────────────┼──────────────────┘
-                                ▼
-                         Scan Result / SSE
-                                │
-                                ▼
-                         Next.js Dashboard
-```
+- Below 30: SAFE only when deterministic evaluation completed cleanly.
+- From 30 to below 70: SUSPICIOUS.
+- 70 and above: CRITICAL.
+- UNKNOWN: authoritative evaluation did not produce sufficient usable evidence.
 
-### Backend topology
+The score is an application risk score, not a calibrated probability. A SAFE result does not guarantee that an email is legitimate. UNKNOWN must not be interpreted as SAFE.
 
-```text
-Backend/
-├── gateway.py
-├── tier_2/
-├── tier_3/
-├── ml/
-├── repositories/
-├── infrastructure/
-├── security/
-├── auth/
-├── models/
-└── tests/
-```
+The fusion engine handles missing and degraded tiers and preserves deterministic risk floors. The exact fused weights depend on which layers participated in a scan; the partial Tier 1 plus Tier 2 score uses the configured 0.40 and 0.60 weighting.
 
-The repository also contains automated architecture-boundary checks covering important dependency directions between security, repositories, infrastructure, feature routers, and application orchestration.
+## Technology stack
 
-### Legacy Tier 2 entrypoint
-
-`tier_2/main.py` is retained as a deprecated compatibility reference. It is not the supported deployment entrypoint.
-
-> **Supported gateway:** `Backend/gateway.py` on port `8001`.
-
-Do not build new integrations against the legacy standalone port `8000` service.
-
----
-
-## Security Model
-
-ZeroPhish treats external data and remote destinations as untrusted.
-
-### Security boundaries
-
-- SSRF validation before outbound connections
-- Redirect-by-redirect destination validation
-- Authentication and RBAC
-- Bounded input/payload handling
-- Rate limiting where configured by the application
-- Cache controls
-- Circuit-breaker protection for external dependencies
-- Bounded SSE queues and slow-consumer handling
-- Secret scanning and dependency auditing
-- Static security analysis
-- Constrained AI/Tier 3 authority
-
-Security tooling in the repository includes the configured Gitleaks, Semgrep, dependency, and CodeQL workflows where enabled by the current CI configuration.
-
----
-
-## Components
-
-### Chrome Extension
-
-The Manifest V3 extension provides the Gmail integration and Side Panel workflow. It performs browser-side Tier 1 analysis and communicates with the canonical backend gateway.
-
-Current extension permissions include the capabilities required for the product workflow, such as:
-
-- `activeTab`
-- `sidePanel`
-- `storage`
-- `scripting`
-
-Host access is intentionally constrained rather than granting unrestricted access to arbitrary websites.
-
-### Backend
-
-Primary technologies include:
-
-- Python
-- FastAPI
-- Uvicorn
-- SQLAlchemy
+Backend:
+- Python 3.13
+- FastAPI and Uvicorn
 - Pydantic
-- Redis
-- SQL persistence
-- ONNX Runtime / Transformers / PyTorch components used by the ML path
-- Gemini integration
+- SQLAlchemy and Alembic
+- PostgreSQL support
+- Redis support
+- PyTorch and Hugging Face Transformers
+- ONNX Runtime in the separate URL ML path
+- Google GenAI SDK and configurable AI provider adapters
 
-Canonical entrypoint:
+Frontend:
+- Next.js 16
+- React 19
+- TypeScript
+- pnpm workspace
 
-```text
-Backend/gateway.py
-```
+Browser extension:
+- Chrome Extension Manifest V3
+- JavaScript
+- Chrome Side Panel, content scripts, service worker, and browser APIs
 
-Canonical development port:
+Quality and operations:
+- pytest and pytest-cov
+- Vitest
+- Node.js test runner
+- ESLint and TypeScript checks
+- GitHub Actions
+- Gitleaks, pip-audit, pnpm audit, and CodeQL workflows
+- Dockerfiles and Docker Compose configuration
 
-```text
-8001
-```
+## Repository layout
 
-### Frontend
-
-The dashboard uses Next.js, React, TypeScript, and Server-Sent Events to visualize scan state and results.
-
----
-
-## Repository Structure
-
-```text
+~~~text
 ZeroPhish/
-├── Backend/
-│   ├── gateway.py
-│   ├── tier_2/
-│   ├── tier_3/
-│   ├── ml/
-│   ├── repositories/
-│   ├── infrastructure/
-│   ├── security/
-│   ├── auth/
-│   ├── models/
-│   └── tests/
-├── Frontend/
-├── extension/
-├── scripts/
-├── docs/
-├── LICENSE
-└── README.md
-```
+  Backend/
+    auth/
+    analytics/
+    email_scanner/
+    fusion/
+    infrastructure/
+    incidents/
+    ml/
+    repositories/
+    security/
+    tier_1/
+    tier_2/
+    tier_3/
+    vision/
+    webhooks/
+    gateway.py
+    requirements.txt
+    tests/
+  Frontend/
+    app/
+    components/
+    lib/
+    package.json
+  extension/
+    background.js
+    content.js
+    manifest.json
+    sidepanel.html
+    sidepanel.js
+    tier1.js
+    lib.test.mjs
+  docs/
+  scripts/
+  docker-compose.yml
+  pnpm-lock.yaml
+  pnpm-workspace.yaml
+  README.md
+~~~
 
-Detailed engineering documentation is indexed in [`docs/INDEX.md`](docs/INDEX.md).
+The documentation index is [docs/INDEX.md](docs/INDEX.md). It links to architecture, operations, testing, security, deployment, and historical milestone documents. Some documents are engineering-history records; the current source code and current CI evidence take precedence when they conflict with older reports.
 
----
+## Requirements
 
-## Quick Start
+For the repository's current CI configuration:
 
-### Prerequisites
+- Python 3.13
+- Node.js 24
+- pnpm 11.20.0
+- Google Chrome for extension testing
+- PostgreSQL and Redis for the production-style multi-process configuration
+- Clerk credentials for the configured authentication flow
+- Gemini credentials when Gemini Tier 3 analysis is required
 
-- Python 3.13+
-- Node.js 20+
-- pnpm 10+
-- Google Chrome
-- Git
-- Redis (optional for the cache-backed deployment path)
-- Gemini API credentials when Tier 3 is required
+The backend can use local development configuration, but production startup requires configured database and Redis services. AI model downloads may require network access and additional disk, memory, and CPU resources.
 
-### 1. Clone
+## Local development setup
 
-```bash
+The steps below describe the development workflow. They are not a claim that a public production deployment or an end-to-end Gmail demonstration has been independently validated.
+
+### 1. Clone the repository
+
+~~~bash
 git clone https://github.com/Sarvadnya07/ZeroPhish.git
 cd ZeroPhish
-```
+~~~
 
-### 2. Backend setup
+### 2. Set up the backend
 
-#### Windows PowerShell
+Linux or macOS:
 
-```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-Copy-Item Backend\.env.example Backend\.env
-pip install -r Backend\requirements.txt
-```
-
-#### Linux/macOS
-
-```bash
+~~~bash
 python3.13 -m venv .venv
 source .venv/bin/activate
 cp Backend/.env.example Backend/.env
-pip install -r Backend/requirements.txt
-```
-
-Edit `Backend/.env` for your environment.
-
-### 3. Start the gateway
-
-```bash
-cd Backend
-python gateway.py
-```
-
-The canonical gateway is:
-
-```text
-http://127.0.0.1:8001
-```
-
-Verify it with:
-
-```bash
-curl http://127.0.0.1:8001/health
-```
-
-### 4. Start the frontend
-
-In another terminal:
-
-```bash
-cd Frontend
-pnpm install
-pnpm dev
-```
-
-### 5. Load the extension
-
-1. Open `chrome://extensions/`.
-2. Enable **Developer mode**.
-3. Select **Load unpacked**.
-4. Select the repository's `extension/` directory.
-5. Reload the extension after extension source changes.
-
----
-
-## Configuration
-
-The primary backend template is:
-
-```text
-Backend/.env.example
-```
-
-Important configuration areas include:
-
-| Variable | Purpose |
-|---|---|
-| `DATABASE_URL` | Persistent database configuration |
-| `REDIS_URL` | Redis cache and supported shared state |
-| `GEMINI_API_KEY` | Gemini Tier 3 configuration |
-| `ENV` | Runtime environment |
-| Metrics settings | Prometheus-compatible runtime metrics |
-| OpenTelemetry settings | Optional tracing |
-
-Never commit API keys, credentials, or `.env` files.
-
----
-
-## API
-
-The supported API is exposed through `Backend/gateway.py` on port `8001`.
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `POST` | `/gateway/scan` | Submit an email for analysis |
-| `GET` | `/gateway/status/{scan_id}` | Retrieve scan status |
-| `GET` | `/gateway/result/{scan_id}` | Retrieve a completed result |
-| `GET` | `/gateway/health` | Gateway health information |
-| `POST` | `/vision/analyze` | Vision analysis |
-| `GET` | `/auth/me` | Authentication context |
-| `POST` | `/email/scan-eml` | Analyze a raw `.eml` message |
-| `GET` | `/analytics/threat-feed` | Threat-feed information |
-| `GET` | `/cache/stats` | Cache statistics |
-| `DELETE` | `/cache/clear` | Clear cached scan reports |
-
-### Example scan request
-
-```bash
-curl -X POST http://127.0.0.1:8001/gateway/scan \
-  -H "Content-Type: application/json" \
-  -d '{
-    "sender": "security@suspicious-bank.xyz",
-    "subject": "URGENT: Verify your account now",
-    "body": "Your account has been suspended. Verify your credentials immediately.",
-    "links": [
-      "http://192.168.1.1/verify",
-      "http://paypa1.com/secure"
-    ],
-    "tier1_score": 72,
-    "tier1_evidence": [
-      "Urgency keyword",
-      "IP-based URL",
-      "Brand mismatch"
-    ]
-  }'
-```
-
-A completed response contains the scan identifier, tier results, evidence, score, verdict, completion state, and cache state where applicable.
-
----
-
-## Webhook Semantics
-
-Webhook events can include:
-
-- `scan.complete`
-- `scan.critical`
-- `scan.suspicious`
-
-Webhook dispatch is asynchronous so slow or unavailable receivers do not block scan finalization.
-
-### Current delivery model
-
-Webhook delivery is currently **best-effort / at-most-once**.
-
-A gateway restart or process failure between scan finalization and background dispatch can lose an event. The current implementation does not provide a durable delivery ledger or transactional outbox.
-
-The persisted scan result is the authoritative record.
-
-Durable webhook delivery and guaranteed retry behavior are not represented as implemented functionality unless the current repository adds those guarantees.
-
----
-
-## Reliability
-
-The reliability layer focuses on controlled failure behavior and recovery.
-
-### Database
-
-- Explicit transaction commit/rollback handling
-- Rollback on failed mutations
-- Persistent repository support
-- Recovery after transactional failure
-
-### Redis
-
-- Optional Redis-backed cache
-- Connection-failure fallback
-- In-memory fallback path
-- Cache lifecycle management
-
-### Circuit breaker
-
-The Tier 3 dependency path uses circuit-breaker behavior to reduce repeated calls while an external dependency is failing.
-
-```text
-CLOSED
-  │ repeated failures
-  ▼
- OPEN
-  │ recovery timeout
-  ▼
-HALF_OPEN
-  │
-  ├── success ──► CLOSED
-  └── failure ──► OPEN
-```
-
-Distributed state behavior depends on the configured shared-state mechanism. Process-local behavior remains relevant to the deployment model.
-
-### SSE
-
-Subscriber queues are bounded and support backpressure handling so slow consumers do not cause unbounded queue growth.
-
-### Background work
-
-Asynchronous tasks are tracked so application shutdown can cancel and drain active work within a bounded shutdown window.
-
----
-
-## Scaling Model
-
-ZeroPhish currently favors explicit state ownership over assuming automatic horizontal scalability.
-
-### Single instance
-
-The simplest deployment keeps application and SSE subscriber state in one gateway process.
-
-### Persistent single instance
-
-Configure the database and Redis integrations when durable persistence and cache-backed operation are required.
-
-### Multiple instances
-
-Multi-instance deployment requires explicit treatment of shared state:
-
-- database state must be shared
-- Redis should be configured where shared state is required
-- SSE subscribers remain instance-local
-- load-balanced SSE traffic requires appropriate routing or a dedicated SSE strategy
-
-Adding more gateway processes does not by itself make SSE state distributed.
-
----
-
-## Observability
-
-Current observability surfaces include:
-
-- structured security/application logs
-- health checks
-- readiness checks
-- Prometheus-compatible metrics where enabled
-- optional OpenTelemetry tracing
-- cache statistics
-- circuit-breaker state
-- SSE runtime metrics
-
-Typical operational endpoints include:
-
-```text
-/health
-/ready
-/metrics
-```
-
-Exact availability depends on runtime configuration.
-
----
-
-## Chrome Extension Development
-
-The extension is a Manifest V3 application.
-
-### Debugging
-
-1. Open `chrome://extensions/`.
-2. Inspect the ZeroPhish extension service worker.
-3. Use browser DevTools for content-script, Side Panel, and messaging diagnostics.
-
-### Hot reload
-
-After changing extension files, reload the extension from the Chrome extensions page.
-
-### Build
-
-The extension uses the repository's current vanilla JavaScript extension structure and does not require a conventional application build pipeline.
-
----
-
-## Testing & Quality
-
-ZeroPhish uses multiple verification layers:
-
-```text
-Unit Tests
-    │
-    ▼
-Integration Tests
-    │
-    ▼
-Runtime / Network Verification
-    │
-    ▼
-Deployment / Staging Verification
-```
-
-### Backend
-
-```powershell
-python -m pytest Backend/tests/
-```
-
-### Frontend
-
-```powershell
-cd Frontend
-pnpm test
-```
-
-### TypeScript
-
-```powershell
-npx tsc --noEmit
-```
-
-### Production build
-
-```powershell
-pnpm build
-```
-
-### Security checks
-
-```powershell
-powershell -File scripts/security-gate.ps1
-```
-
-The repository separates mocked/unit evidence from runtime and network evidence. A passing unit test is not treated as proof of distributed production behavior.
-
----
-
-## Troubleshooting
-
-### Port 8001 is already in use
-
-Windows:
-
-```powershell
-netstat -ano | findstr :8001
-taskkill /PID <PID> /F
-```
-
-The supported gateway port is `8001`. Port `8000` is the deprecated standalone Tier 2 entrypoint.
-
-### Redis connection refused
-
-Redis is optional for configurations that support the cache fallback. When Redis is required, verify that the configured `REDIS_URL` is reachable.
-
-### Gemini configuration
-
-When Tier 3 is required, configure the Gemini credentials in the backend environment. Never commit the key.
-
-### Extension not loading
-
-Check `manifest.json` and the service-worker/content-script consoles in Chrome DevTools.
-
-### Frontend dependency problems
+python -m pip install --upgrade pip
+python -m pip install -r Backend/requirements.txt
+~~~
 
 Windows PowerShell:
 
-```powershell
-Remove-Item -Recurse -Force node_modules
-pnpm install
-pnpm test
-pnpm build
-```
-
-### Backend dependency problems
-
-Use a clean virtual environment:
-
-```powershell
+~~~powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r Backend\requirements.txt
-pip check
-```
+Copy-Item Backend\.env.example Backend\.env
+python -m pip install --upgrade pip
+python -m pip install -r Backend\requirements.txt
+~~~
 
----
+Review Backend/.env before starting the service. Replace example values with credentials for services you have configured. Do not commit Backend/.env or real credentials.
+
+The development environment file is a template, not a secure production configuration. Configure Clerk verification keys, allowed origins, database settings, Redis, and provider credentials as required by your environment.
+
+### 3. Start the canonical gateway
+
+From the repository root:
+
+~~~bash
+cd Backend
+python gateway.py
+~~~
+
+The canonical gateway listens on port 8001 by default.
+
+Check the health endpoint:
+
+~~~bash
+curl http://127.0.0.1:8001/gateway/health
+~~~
+
+The readiness endpoint is:
+
+~~~text
+http://127.0.0.1:8001/gateway/ready
+~~~
+
+Backend/main.py is a legacy compatibility shim. Use Backend/gateway.py for new development and integrations.
+
+### 4. Set up the frontend
+
+In a second terminal, from the repository root:
+
+~~~bash
+cd Frontend
+~~~
+
+Create Frontend/.env.local using Frontend/.env.example as a starting point. Configure the gateway URL and Clerk publishable/secret keys for your Clerk development application.
+
+Install and start the frontend:
+
+~~~bash
+pnpm install --frozen-lockfile
+pnpm dev
+~~~
+
+The development frontend normally runs on port 3000.
+
+### 5. Load the Chrome extension
+
+1. Open chrome://extensions/ in Chrome.
+2. Enable Developer mode.
+3. Select Load unpacked.
+4. Choose the repository's extension directory.
+5. Open Gmail and use the ZeroPhish extension side panel.
+6. Reload the extension after changing extension source files.
+
+The extension manifest includes Gmail content-script access and optional website host permission for supported visual-check behavior. Review the permissions shown by Chrome before granting optional access.
+
+## Backend API
+
+The canonical API is implemented in Backend/gateway.py and runs on port 8001.
+
+Core gateway endpoints include:
+
+- POST /gateway/scan: submit an email for analysis.
+- GET /gateway/status/{scan_id}: retrieve scan progress.
+- GET /gateway/result/{scan_id}: retrieve a completed scan result.
+- GET /gateway/audit/{scan_id}: retrieve the scan audit trail.
+- GET /gateway/health: inspect gateway health information.
+- GET /gateway/ready: inspect dependency readiness.
+- GET /tier1/stream: receive authenticated Server-Sent Events.
+- GET /metrics: expose Prometheus-compatible metrics.
+
+The application also mounts authentication, incidents, webhooks, email scanning, analytics, awareness, and vision routers. Their exact paths and request schemas should be treated as defined by the current backend route and Pydantic model implementations.
+
+The scan API requires a caller identity accepted by the gateway authentication dependency. A browser-side score or evidence list is advisory and must not be treated as server verification.
+
+## Configuration
+
+Start with:
+
+- Backend/.env.example
+- Frontend/.env.example
+
+Important backend configuration areas include:
+
+- ENV and ZEROPHISH_ENV for runtime mode.
+- GATEWAY_PORT for the gateway listener.
+- CLERK_SECRET_KEY, CLERK_JWT_KEY, CLERK_AUTHORIZED_PARTIES, and ALLOWED_ORIGINS for identity and request security.
+- DATABASE_URL for SQL persistence.
+- REDIS_URL for Redis-backed cache, rate limiting, and supported shared-state functions.
+- GEMINI_API_KEY and TIER3 provider settings for AI analysis.
+- WHOIS provider configuration for domain intelligence.
+- ML_ENABLED, HF_MODEL_NAME, HF_MODEL_CACHE_DIR, ML_INFERENCE_TIMEOUT, and ML_DEVICE for the email model path.
+
+Do not use example secrets. Do not place credentials in frontend source code, screenshots, issues, or commits.
+
+## Data, models, and evaluation status
+
+The repository includes a URL threat-feed ingestion and benchmark pipeline. Its adapters include Tranco, OpenPhish, and PhishTank sources, together with sample fallback data. The pipeline includes source-governance metadata, deduplication, dataset hashing, and a four-way domain-disjoint split for training, calibration, validation, and final test partitions.
+
+These are useful building blocks, but the presence of ingestion and splitting code is not, by itself, a reproducible model evaluation.
+
+Before using dataset or model performance as an external claim, publish a versioned evaluation report that records:
+
+- The exact dataset snapshot and its SHA-256 hash.
+- Source URLs, access dates, applicable licenses or terms, and any sample fallback records.
+- Label definitions, filtering rules, preprocessing, and deduplication behavior.
+- Train, calibration, validation, and final-test split manifests.
+- Domain and time leakage checks.
+- Model identifiers, immutable revisions, artifact hashes, tokenizer versions, and inference configuration.
+- Precision, recall, F1, PR AUC, confusion matrix, and class distribution.
+- Threshold analysis, false-positive and false-negative tradeoffs, and error analysis.
+- Baseline comparison and an ablation that isolates the contribution of Tier 3 AI.
+
+Backend/ml/metadata/models.json contains model identifiers, revisions, declared licenses, hashes, and evaluation fields. Treat those values as registry metadata, not independently verified model results. The email-model entry currently contains the SHA-256 digest of empty input, and the email-model loader does not enforce the registry's revision and digest when calling from_pretrained. The implementation can resolve a model by identifier and fetch it remotely if it is not cached. The registry and loading process therefore need an artifact-provenance verification step before those values can be presented as verified supply-chain evidence.
+
+The repository contains evaluation and benchmark tooling, but this README does not claim that the reported registry metrics are independently reproduced or that a complete, versioned model comparison is currently part of CI.
+
+## Security and privacy
+
+The codebase includes several security-oriented controls:
+
+- Server-authoritative Tier 1 analysis and advisory-only client scores.
+- Clerk JWT verification and application-level role checks.
+- Scan ownership checks for result and audit access.
+- Input validation and bounded request/file handling.
+- SSRF destination validation, redirect checks, and a pinned HTTP transport intended to reduce DNS-rebinding risk.
+- Production startup checks for required database and Redis configuration.
+- Rate limiting and cache controls.
+- Bounded SSE queues and background-task lifecycle handling.
+- AI prompt construction that treats email content as untrusted input, together with output validation.
+- Static attachment triage and image input validation.
+- CI workflows for dependency review, secret detection, and CodeQL analysis.
+
+These controls have not been independently penetration-tested as part of this README update. A configured workflow is not proof that every possible attack has been prevented.
+
+Privacy considerations:
+
+- The extension reads email context from Gmail when the user initiates analysis.
+- Email content is sent to the configured backend for analysis.
+- If an external AI provider is enabled, relevant content may be sent to that provider.
+- Uploaded EML files and attachments must be sample data or explicitly authorized material.
+- Do not use private Gmail messages, personal data, or organizational mail for testing without consent and authorization.
+- Define and document retention, deletion, access, and provider data-handling requirements before collecting real user feedback.
+
+## Testing and current CI evidence
+
+The repository has a GitHub Actions workflow at .github/workflows/ci.yml for backend tests, frontend checks, extension validation, dependency auditing, secret scanning, and container build verification. A separate CodeQL workflow is configured for Python and JavaScript analysis on pushes, pull requests, and a weekly schedule.
+
+The following results were observed for the main-branch commit 304959b0f18503e24af097ce851ae7a9ea7ee37d on 5 December 2026:
+
+- Backend pytest suite: 704 passed, 1 skipped, with 42 warnings.
+- Backend statement coverage: 80% across 14,310 measured statements. The CI minimum is 65%.
+- Separate multi-process restart durability check: 1 passed.
+- SQLite and PostgreSQL migration upgrade/schema checks: passed.
+- Frontend Vitest: 48 passed across 5 test files.
+- Frontend TypeScript check: passed.
+- Frontend ESLint: passed.
+- Frontend standalone Next.js production build: passed.
+- Chrome extension Node tests: 7 passed.
+- Extension manifest validation and packaging: passed.
+- Backend pip-audit: no known vulnerabilities reported for the audited requirements at that run.
+- Frontend pnpm audit: 5 moderate advisories were reported. The workflow is configured to fail at high severity, so the audit step did not fail on those moderate findings.
+- Gitleaks reported zero commits scanned in that run. That result is not sufficient evidence of a successful full-history secret audit.
+- Backend Docker image build: passed.
+- Frontend Docker image build: failed during TypeScript checking because Frontend/lib/extension-pipeline.test.ts imports ../../extension/tier1.js, but the frontend image build does not copy the extension directory.
+- The current Compose frontend build context is also inconsistent with the monorepo-root package and lockfile paths expected by Frontend/Dockerfile.
+
+The recorded workflow run is available at:
+
+https://github.com/Sarvadnya07/ZeroPhish/actions/runs/47532771109
+
+These results describe that CI run and commit only. They are not a statement about future commits or a live deployment.
+
+### Run checks locally
+
+Backend tests:
+
+~~~bash
+cd Backend
+python -m pytest tests/ -v --timeout=60 --timeout-method=thread --cov=. --cov-report=term-missing
+python -m pytest ../test_blackbox_durability.py -v --no-cov
+~~~
+
+Frontend checks:
+
+~~~bash
+cd Frontend
+pnpm install --frozen-lockfile
+pnpm test
+pnpm exec tsc --noEmit
+pnpm lint
+pnpm build
+~~~
+
+Extension tests, from the repository root:
+
+~~~bash
+node --test extension/lib.test.mjs
+~~~
+
+Backend dependency audit:
+
+~~~bash
+cd Backend
+python -m pip install pip-audit
+python -m pip_audit -r requirements.txt
+~~~
+
+Frontend dependency audit:
+
+~~~bash
+cd Frontend
+pnpm audit
+~~~
+
+Run the relevant test and security checks again after changing code or dependencies. Do not copy old CI results into a new release without checking the commit and workflow run they refer to.
+
+## Deployment status
+
+The repository contains backend and frontend Dockerfiles and a Docker Compose configuration for PostgreSQL, Redis, the backend, and the frontend.
+
+The latest observed CI run built the backend container but failed to build the frontend container. The frontend Dockerfile currently builds from monorepo-root files and the repository's CI uses the repository root as the Docker build context. The Compose file currently sets the frontend build context to ./Frontend, which does not provide those root-level workspace files.
+
+Docker Compose is therefore not a verified deployment route on the audited commit. Do not describe the container deployment as working until the build context and missing extension import are corrected and the complete Compose stack is tested.
+
+The local development setup above is not a substitute for a deployment validation. No public live instance, working public demo, or recorded end-to-end Gmail demonstration is claimed here.
+
+## Known limitations and current work
+
+The following work remains before ZeroPhish should be promoted as a validated security case study:
+
+1. Fix the frontend container build and align the Docker Compose build context with the monorepo workspace.
+2. Correct the model registry and enforce immutable model revisions and artifact hash verification.
+3. Publish dataset provenance, source terms, frozen snapshots, preprocessing, and split manifests.
+4. Run and publish reproducible email and URL model evaluations, including baseline comparisons and threshold analysis.
+5. Demonstrate whether URLBERT and ONNX are used with real model artifacts in a defined product path; keep mock and shadow results clearly separated.
+6. Add a controlled, independently reviewable Gemini ablation to measure the contribution of Tier 3.
+7. Document API request/response contracts, authentication, error behavior, and a repeatable API test report.
+8. Validate extension behavior against controlled Gmail test messages and record screenshots or a demonstration.
+9. Publish a threat model, security validation report, privacy/retention policy, and an independent security review.
+10. Measure scan latency, model loading time, memory consumption, and behavior under concurrent requests.
+11. Resolve the five moderate frontend dependency advisories and make the secret-scan run cover a meaningful commit range and repository history.
+12. Add a valid top-level license only after the project owner chooses and verifies the license and any third-party compatibility requirements.
 
 ## Documentation
 
-Detailed engineering documentation is maintained under [`docs/`](docs/).
+Start with [docs/INDEX.md](docs/INDEX.md).
 
-Start with [`docs/INDEX.md`](docs/INDEX.md), then use the relevant architecture, testing, reliability, security, deployment, and operations documents.
+Useful documents include:
 
----
+- [Architecture and operations](docs/ARCHITECTURE_AND_OPERATIONS.md)
+- [Testing and deployment](docs/TESTING_AND_DEPLOYMENT.md)
+- [Security assessment](docs/SECURITY_ASSESSMENT.md)
+- [Production deployment guide](docs/PRODUCTION_DEPLOYMENT_GUIDE.md)
+- [Tier 1 detection architecture](docs/TIER_1_DETECTION_ARCHITECTURE.md)
+- [Security adversarial validation](docs/SECURITY_ADVERSARIAL_VALIDATION.md)
+- [P1 operations runbook](docs/ZERO_PHISH_P1_OPERATIONS_RUNBOOK.md)
+
+Historical reports and acceptance documents should be read with their status and scope in mind. They are not a substitute for current source, reproducible test commands, and current CI evidence.
 
 ## Contributing
 
-Contributions should preserve the project's security and reliability boundaries.
+Contributions should improve ZeroPhish directly and preserve its security boundaries.
 
-```bash
-git checkout -b feature/your-change
-```
+Before opening a pull request:
 
-Before opening a pull request, run the relevant validation:
-
-```powershell
-python -m pytest Backend/tests/
-cd Frontend
-pnpm test
-npx tsc --noEmit
-pnpm build
-```
-
-For security-sensitive changes:
-
-```powershell
-powershell -File scripts/security-gate.ps1
-```
-
-Pull requests should include appropriate tests and documentation, avoid unnecessary permissions, and contain no secrets or credentials.
-
----
+1. Explain the user or security problem being addressed.
+2. Keep browser-supplied data untrusted.
+3. Add or update tests for changed behavior.
+4. Run the relevant backend, frontend, extension, and security checks.
+5. Document configuration changes, limitations, and any external data or model dependencies.
+6. Do not include credentials, private emails, private datasets, or other sensitive data.
 
 ## License
 
-ZeroPhish is released under the [MIT License](LICENSE).
+No top-level LICENSE file was present in the repository at the time of this README update. The README therefore does not claim that the ZeroPhish repository is MIT-licensed or otherwise open-source licensed.
 
----
+Model weights, datasets, feed sources, and third-party dependencies can have separate licenses and terms. Verify those terms independently before redistributing data, model artifacts, or a packaged application.
 
-<div align="center">
+## Contact and project links
 
-**ZeroPhish — security-focused phishing detection for the browser.**
+- Repository: https://github.com/Sarvadnya07/ZeroPhish
+- Issues: https://github.com/Sarvadnya07/ZeroPhish/issues
+- Pull requests: https://github.com/Sarvadnya07/ZeroPhish/pulls
+- GitHub Actions: https://github.com/Sarvadnya07/ZeroPhish/actions
 
-Built with Python, FastAPI, Next.js, Chrome APIs, machine learning, and AI.
-
-</div>
+ZeroPhish is a work in progress. Claims about detection quality, model performance, deployment readiness, and security should be updated only when supported by reproducible evidence.
