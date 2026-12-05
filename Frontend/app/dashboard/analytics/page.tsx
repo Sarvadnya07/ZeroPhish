@@ -100,7 +100,12 @@ export default function AnalyticsPage() {
             <SummaryCard label="Scans Today" value={dashboard.total_scans_today} icon={Activity} color="bg-cyan-500/20" />
             <SummaryCard label="Critical Today" value={dashboard.critical_today} icon={AlertTriangle} color="bg-red-500/20" />
             <SummaryCard label="Open Incidents" value={dashboard.open_incidents} icon={Shield} color="bg-orange-500/20" />
-            <SummaryCard label="Model Accuracy" value={`${(dashboard.model_accuracy * 100).toFixed(1)}%`} icon={Cpu} color="bg-violet-500/20" />
+            <SummaryCard
+              label="Model Accuracy"
+              value={dashboard.model_accuracy == null ? "Not evaluated" : `${(dashboard.model_accuracy * 100).toFixed(1)}%`}
+              icon={Cpu}
+              color="bg-violet-500/20"
+            />
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-5">
@@ -212,6 +217,36 @@ export default function AnalyticsPage() {
             </table>
           )}
         </div>
+      ) : tab === "model" && metrics && metrics.evaluation_status !== "EVALUATED" ? (
+        <div className="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6 space-y-4">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-200">No verified model evaluation available</h3>
+            <p className="text-sm text-zinc-400 mt-2">
+              ZeroPhish has not attached a reproducible, independently evaluated model run to this deployment.
+              Scan volume and analyst feedback are operational signals, not accuracy, precision, or recall measurements.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="rounded-lg bg-zinc-800/60 p-3">
+              <div className="text-zinc-500">Configured model</div>
+              <div className="text-zinc-200 font-mono mt-1 break-all">{metrics.model_id}</div>
+            </div>
+            <div className="rounded-lg bg-zinc-800/60 p-3">
+              <div className="text-zinc-500">Evaluation status</div>
+              <div className="text-zinc-200 font-mono mt-1">{metrics.evaluation_status ?? "NOT_EVALUATED"}</div>
+            </div>
+            <div className="rounded-lg bg-zinc-800/60 p-3">
+              <div className="text-zinc-500">Evaluation dataset</div>
+              <div className="text-zinc-200 mt-1">{metrics.evaluation_dataset ?? "Not recorded"}</div>
+            </div>
+            <div className="rounded-lg bg-zinc-800/60 p-3">
+              <div className="text-zinc-500">Last evaluated</div>
+              <div className="text-zinc-200 mt-1">
+                {metrics.last_evaluated ? new Date(metrics.last_evaluated).toLocaleString() : "Not evaluated"}
+              </div>
+            </div>
+          </div>
+        </div>
       ) : tab === "model" && metrics ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-5">
@@ -236,13 +271,16 @@ export default function AnalyticsPage() {
             <h3 className="text-sm font-semibold text-zinc-300">Raw Metrics</h3>
             {[
               ["Model ID",        metrics.model_id],
+              ["Evaluation Dataset", metrics.evaluation_dataset],
+              ["Evaluation Version", metrics.evaluation_version],
+              ["Evaluation Run",   metrics.evaluation_run_id],
               ["Accuracy",        `${(metrics.accuracy*100).toFixed(2)}%`],
               ["Precision",       `${(metrics.precision*100).toFixed(2)}%`],
               ["Recall",          `${(metrics.recall*100).toFixed(2)}%`],
               ["F1",              metrics.f1.toFixed(4)],
               ["False Positive Rate", `${(metrics.false_positive_rate*100).toFixed(2)}%`],
               ["False Negative Rate", `${(metrics.false_negative_rate*100).toFixed(2)}%`],
-              ["Total Inferences",metrics.total_inferences],
+              ["Evaluation Samples", metrics.total_inferences],
               ["Avg Latency",     `${metrics.avg_latency_ms.toFixed(0)}ms`],
               ["Last Evaluated",  new Date(metrics.last_evaluated).toLocaleString()],
             ].map(([k,v]) => (
