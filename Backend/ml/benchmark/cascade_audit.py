@@ -137,40 +137,29 @@ class CascadeIntegrityAuditor:
                 cascade_only_fn.append(trace["url"])
 
         # -------------------------------------------------------------
-        # 3. Latency Audit & Theoretical Model
+        # 3. Measurement and safety status
         # -------------------------------------------------------------
-        t_heuri = 0.20
-        t_onnx = 1.25
-        t_urlbert = 14.85
-
-        theoretical_expected_ms = (
-            t_heuri
-            + ((onnx_invoked_count / total_samples) * t_onnx)
-            + ((urlbert_invoked_count / total_samples) * t_urlbert)
-        )
-        measured_full_hybrid_ms = t_heuri + t_urlbert
-
         latency_audit = {
-            "t_heuristics_ms": t_heuri,
-            "t_onnx_ms": t_onnx,
-            "t_urlbert_ms": t_urlbert,
-            "theoretical_cascade_ms": round(theoretical_expected_ms, 3),
-            "measured_full_hybrid_ms": round(measured_full_hybrid_ms, 3),
-            "latency_reduction_pct": round(
-                ((measured_full_hybrid_ms - theoretical_expected_ms) / measured_full_hybrid_ms)
-                * 100.0,
-                1,
+            "status": "NOT_MEASURED",
+            "reason": (
+                "The cascade and reference path use MockURLPredictor. "
+                "No real ONNX/URLBERT inference, latency, or RSS measurement is performed."
             ),
             "urlbert_invocation_rate_pct": round(urlbert_invocation_rate_pct, 1),
         }
 
         # -------------------------------------------------------------
-        # 4. Save Audit Artifacts
+        # 4. Save sample-only audit artifacts
         # -------------------------------------------------------------
         with open(CANDIDATE_DIR / "stage_trace.json", "w", encoding="utf-8") as f:
             json.dump(
                 {
                     "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+                    "dataset_kind": "CURATED_FIXTURE",
+                    "source_provenance_status": "UNVERIFIED",
+                    "predictor_type": "MockURLPredictor",
+                    "performance_claims_allowed": False,
                     "total_evaluated_samples": total_samples,
                     "traces": stage_traces,
                 },
@@ -180,16 +169,23 @@ class CascadeIntegrityAuditor:
 
         safety_report = {
             "total_samples": total_samples,
+            "comparison_reference": "Full-hybrid MockURLPredictor output; not ground truth.",
             "cascade_regressions_count": len(cascade_regressions),
             "cascade_regressions": cascade_regressions,
             "cascade_only_false_positives": cascade_only_fp,
             "cascade_only_false_negatives": cascade_only_fn,
-            "safety_gate_passed": (len(cascade_regressions) == 0),
+            "safety_gate_status": "MOCK_REFERENCE_ONLY",
+            "safety_gate_passed": None,
         }
         with open(CANDIDATE_DIR / "safety_equivalence.json", "w", encoding="utf-8") as f:
             json.dump(safety_report, f, indent=2)
 
         audit_summary = {
+            "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+            "dataset_kind": "CURATED_FIXTURE",
+            "source_provenance_status": "UNVERIFIED",
+            "predictor_type": "MockURLPredictor",
+            "performance_claims_allowed": False,
             "invocation_rates": {
                 "hard_rule_resolution_rate_pct": round(hard_rule_rate_pct, 1),
                 "heuristics_resolution_rate_pct": round(heuristics_rate_pct, 1),
@@ -199,49 +195,43 @@ class CascadeIntegrityAuditor:
             "latency": latency_audit,
             "safety": safety_report,
             "overall_decision": (
-                "A. CASCADE VALID — READY FOR CONTROLLED SHADOW MODE"
-                if len(cascade_regressions) == 0
-                else "D. CASCADE DEGRADES SECURITY"
+                "NOT_EVALUATED — fixture-only mock comparison; no production readiness verdict"
             ),
         }
 
         with open(CANDIDATE_DIR / "cascade_integrity_audit.json", "w", encoding="utf-8") as f:
             json.dump(audit_summary, f, indent=2)
 
-        # Generate Markdown Report
-        md_report = f"""# ZeroPhish — Phase 10.1 Cascade Integrity Audit Report
+        md_report = f"""# ZeroPhish — Cascade Smoke Audit (Sample-Only)
 
-## 1. Execution Trace & Invocation Breakdown
+> **Not a model evaluation or release-readiness report.** This run uses curated fixture URLs and MockURLPredictor. It does not establish URLBERT/ONNX accuracy, false-negative safety, latency, or production readiness.
 
-- **Total Evaluated Samples:** {total_samples}
-- **Hard-Rule Resolution Rate:** **{hard_rule_rate_pct:.1f}%** (SSRF / RFC1918 resolved with 0 ML calls)
-- **Heuristic Resolution Rate:** **{heuristics_rate_pct:.1f}%**
-- **ONNX Baseline Invocations:** **{onnx_invocation_rate_pct:.1f}%**
-- **URLBERT Deep Invocations:** **{urlbert_invocation_rate_pct:.1f}%** (**{-100.0 + urlbert_invocation_rate_pct:.1f}% reduction**)
+## Execution trace
 
----
+- Dataset kind: **CURATED_FIXTURE**
+- Source provenance: **UNVERIFIED**
+- Predictor: **MockURLPredictor**
+- Samples exercised: **{total_samples}**
+- Performance claims allowed: **No**
 
-## 2. Latency Model Verification
+The invocation percentages below describe only the current smoke-test control flow. They are not model performance metrics.
 
-$$\\mathbb{{E}}[T] = T_{{\\text{{Heuristics}}}} + P(\\text{{ONNX}}) \\cdot T_{{\\text{{ONNX}}}} + P(\\text{{URLBERT}}) \\cdot T_{{\\text{{URLBERT}}}}$$
+- Hard-rule path: {hard_rule_rate_pct:.1f}%
+- Heuristics path: {heuristics_rate_pct:.1f}%
+- ONNX path invocation: {onnx_invocation_rate_pct:.1f}%
+- URLBERT path invocation: {urlbert_invocation_rate_pct:.1f}%
 
-- **Theoretical Expected Latency:** **{theoretical_expected_ms:.3f} ms**
-- **Full Hybrid Latency:** **{measured_full_hybrid_ms:.3f} ms**
-- **Effective Latency Savings:** **{latency_audit['latency_reduction_pct']:.1f}%**
+## Measurement status
 
----
+**Latency:** NOT MEASURED. Real ONNX/URLBERT models are not executed by this smoke test.
 
-## 3. Safety Equivalence & False-Negative Gate
+## Safety comparison
 
-- **CASCADE_REGRESSIONS (Phishing caught by Hybrid but missed by Cascade):** **{len(cascade_regressions)}**
-- **Safety Gate Status:** 🟢 **ZERO_REGRESSIONS_VERIFIED**
-- **Hard Security Rules:** Deterministic priority in Stage 1 guarantees SSRF and IOC blocklists never depend on ML.
+The recorded disagreement count compares the cascade with a full-hybrid MockURLPredictor reference. That reference is not ground truth; therefore the safety gate is **MOCK_REFERENCE_ONLY**, not passed.
 
----
+## Verdict
 
-## 4. Final Audit Classification
-
-### Verdict: **A. CASCADE VALID — READY FOR CONTROLLED SHADOW MODE**
+**NOT EVALUATED.** Do not use this artifact to claim detection accuracy, zero false-negative regressions, latency savings, or release readiness.
 """
         with open(CANDIDATE_DIR / "final_cascade_audit_report.md", "w", encoding="utf-8") as f:
             f.write(md_report)
