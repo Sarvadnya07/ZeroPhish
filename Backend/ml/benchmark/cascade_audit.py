@@ -43,7 +43,7 @@ class CascadeIntegrityAuditor:
 
     @classmethod
     async def audit_cascade_integrity(cls) -> Dict[str, Any]:
-        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate()
+        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(allow_sample=True)
         splits, split_manifest = DomainDisjointSplitter.create_4way_split(records, seed=42)
         test_set = splits["FINAL_TEST"]
         test_y = [r.label for r in test_set]
