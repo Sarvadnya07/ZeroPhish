@@ -17,6 +17,7 @@ import logging
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
@@ -180,7 +181,7 @@ class ThreatFeedAccessVerifier:
                 license_status="MIT License",
                 http_status=http_status,
                 total_ms=total_ms,
-                notes=f"Fetch failed: {e}",
+                notes=f"Fetch failed: {type(e).__name__}",
                 blocker="Network egress or endpoint unreachable",
                 required_action="Enable outbound HTTPS or use local mirror",
             )
@@ -249,7 +250,7 @@ class ThreatFeedAccessVerifier:
         endpoint = "https://data.phishtank.com/data/<redacted>/online-valid.json"
         api_key = os.environ.get("PHISHTANK_API_KEY", "").strip()
         request_endpoint = (
-            f"https://data.phishtank.com/data/{api_key}/online-valid.json"
+            f"https://data.phishtank.com/data/{urllib.parse.quote(api_key, safe='')}/online-valid.json"
             if api_key
             else endpoint
         )
