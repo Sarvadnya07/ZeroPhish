@@ -1,9 +1,7 @@
 {
-  "calibrator_type": "Platt Scaling (Newton-Raphson MLE)",
-  "calibration_split_isolation": true,
-  "platt_w": 1.7096441616719236,
-  "platt_b": 0.21888678712682388,
-  "probabilities_bounded_0_1": true,
-  "calibrated_ece": 0.1909,
-  "brier_score": 0.2731
+  "status": "MOCK_FIXTURE_ONLY",
+  "calibrator_type": "Platt Scaling",
+  "evaluation_eligible": false,
+  "performance_claims_allowed": false,
+  "reason": "The calibrator was fitted to MockURLPredictor scores, not a real URL model."
 }
