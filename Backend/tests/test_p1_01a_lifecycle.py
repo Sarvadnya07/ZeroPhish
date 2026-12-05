@@ -18,6 +18,7 @@ import multiprocessing
 import os
 import tempfile
 import time
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -440,34 +441,45 @@ def _worker_writer_process(
     step_queue: multiprocessing.Queue,
 ):
     """Worker process that writes an initial scan then completes it after a signal."""
-    url = f"sqlite:///{db_path}"
-    engine = create_engine(url)
-    session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-    repo = SQLScanResultRepository(session_factory)
+    engine = None
+    loop = None
+    try:
+        url = f"sqlite:///{db_path}"
+        engine = create_engine(url)
+        session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+        repo = SQLScanResultRepository(session_factory)
 
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
 
-    scan = _make_dummy_scan(scan_id=scan_id, complete=False)
-    loop.run_until_complete(repo.save(scan_id, scan))
-    ready_queue.put("WRITE_INITIAL_DONE")
+        scan = _make_dummy_scan(scan_id=scan_id, complete=False)
+        loop.run_until_complete(repo.save(scan_id, scan))
+        ready_queue.put("WRITE_INITIAL_DONE")
 
-    # Await step signal before completing
-    step = step_queue.get(timeout=15)
-    assert step == "PROCEED_TO_COMPLETE"
+        # Await step signal before completing
+        step = step_queue.get(timeout=15)
+        assert step == "PROCEED_TO_COMPLETE"
 
-    # Complete the scan
-    completed = _make_dummy_scan(
-        scan_id=scan_id,
-        complete=True,
-        final_score=99.0,
-        verdict=Verdict.CRITICAL,
-        tier3_status=TierStatus.COMPLETE,
-    )
-    loop.run_until_complete(repo.save(scan_id, completed))
-    ready_queue.put("WRITE_COMPLETE_DONE")
-    engine.dispose()
-    loop.close()
+        # Complete the scan
+        completed = _make_dummy_scan(
+            scan_id=scan_id,
+            complete=True,
+            final_score=99.0,
+            verdict=Verdict.CRITICAL,
+            tier3_status=TierStatus.COMPLETE,
+        )
+        loop.run_until_complete(repo.save(scan_id, completed))
+        ready_queue.put("WRITE_COMPLETE_DONE")
+    except BaseException:
+        # Surface child-process failures to the parent test instead of making
+        # the parent wait for a queue timeout with no diagnostic context.
+        ready_queue.put({"worker_error": traceback.format_exc()})
+        raise
+    finally:
+        if engine is not None:
+            engine.dispose()
+        if loop is not None and not loop.is_closed():
+            loop.close()
 
 
 def _worker_reader_process(db_path: str, scan_id: str, result_queue: multiprocessing.Queue):
