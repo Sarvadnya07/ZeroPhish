@@ -649,3 +649,30 @@ def test_multi_worker_4_processes():
                 os.remove(db_path)
             except Exception:
                 pass
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_POSTGRES_URL"),
+    reason="Live PostgreSQL instance not available; set TEST_POSTGRES_URL to run repository integration test.",
+)
+def test_postgres_scan_repository_roundtrip():
+    """Exercise SQL scan persistence against a real PostgreSQL server."""
+    from sqlalchemy import create_engine
+
+    postgres_url = os.environ["TEST_POSTGRES_URL"]
+    engine = create_engine(postgres_url, pool_pre_ping=True)
+    session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    repo = SQLScanResultRepository(session_factory)
+    scan_id = f"scan-postgres-{os.getpid()}-{time.time_ns()}"
+
+    try:
+        asyncio.run(repo.save(scan_id, _make_dummy_scan(scan_id=scan_id, complete=False)))
+
+        stored = asyncio.run(repo.get(scan_id))
+        assert stored is not None
+        assert stored.scan_id == scan_id
+        assert stored.complete is False
+
+        assert asyncio.run(repo.delete(scan_id)) is True
+        assert asyncio.run(repo.get(scan_id)) is None
+    finally:
+        engine.dispose()

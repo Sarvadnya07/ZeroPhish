@@ -9,6 +9,7 @@ Verifies:
 """
 
 import asyncio
+import gzip
 import os
 import sys
 import pytest
@@ -155,3 +156,30 @@ async def test_shadow_cascade_direct_scheduling():
     assert obs.production_verdict == "SAFE"
     assert obs.production_score == 0.1
     assert obs.observation_id is not None
+
+def test_phishtank_feed_uses_https(monkeypatch):
+    """PhishTank API keys and feed data must never travel over plaintext HTTP."""
+    from ml.data.verifier import ThreatFeedAccessVerifier
+
+    monkeypatch.setenv("PHISHTANK_API_KEY", "test-key/with+reserved-chars")
+
+    adapter = PhishTankAdapter()
+    adapter.config = AdapterConfig(
+        mode=AdapterOperationalMode.API,
+        allow_fallback=False,
+    )
+    with patch.object(adapter, "_safe_http_get", return_value=(gzip.compress(b"[]"), 200, 1.0)) as fetch:
+        adapter.fetch_records()
+        assert fetch.call_args.args[0] == (
+            "https://data.phishtank.com/data/test-key%2Fwith%2Breserved-chars/online-valid.json.gz"
+        )
+
+    verifier = ThreatFeedAccessVerifier(allow_sample=False)
+    with patch.object(verifier, "_safe_fetch", return_value=(b"[]", 200, 1.0)) as fetch:
+        report = verifier.verify_phishtank_access()
+        assert fetch.call_args.args[0] == (
+            "https://data.phishtank.com/data/test-key%2Fwith%2Breserved-chars/online-valid.json"
+        )
+        assert report.http_status == 200
+        assert report.endpoint_url == "https://data.phishtank.com/data/<redacted>/online-valid.json"
+        assert "test-key/with+reserved-chars" not in report.endpoint_url

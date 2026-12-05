@@ -3,16 +3,20 @@
 # ==============================================================================
 
 FROM node:24-slim AS deps
-WORKDIR /app
+WORKDIR /workspace
 RUN corepack enable && corepack prepare pnpm@11.20.0 --activate
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY Frontend/package.json ./Frontend/package.json
 RUN pnpm install --frozen-lockfile
 
 FROM node:24-slim AS builder
-WORKDIR /app
+WORKDIR /workspace
 RUN corepack enable && corepack prepare pnpm@11.20.0 --activate
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
+COPY --from=deps /workspace/node_modules ./node_modules
+COPY --from=deps /workspace/Frontend/node_modules ./Frontend/node_modules
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY Frontend ./Frontend
+WORKDIR /workspace/Frontend
 ARG NEXT_PUBLIC_GATEWAY_URL=http://localhost:8001
 ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=""
 ENV NEXT_PUBLIC_GATEWAY_URL=${NEXT_PUBLIC_GATEWAY_URL}
@@ -30,9 +34,9 @@ ENV NODE_ENV=production \
 RUN groupadd -g 10001 appgroup && \
     useradd -u 10001 -g appgroup -s /bin/bash -m appuser
 
-COPY --from=builder --chown=appuser:appgroup /app/public ./public
-COPY --from=builder --chown=appuser:appgroup /app/.next/standalone ./
-COPY --from=builder --chown=appuser:appgroup /app/.next/static ./.next/static
+COPY --from=builder --chown=appuser:appgroup /workspace/Frontend/public ./public
+COPY --from=builder --chown=appuser:appgroup /workspace/Frontend/.next/standalone ./
+COPY --from=builder --chown=appuser:appgroup /workspace/Frontend/.next/static ./.next/static
 
 USER appuser
 EXPOSE 3000

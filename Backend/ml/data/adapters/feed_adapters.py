@@ -489,9 +489,9 @@ class PhishTankAdapter(BaseBulkFeedAdapter):
             try:
                 api_key = os.environ.get("PHISHTANK_API_KEY", "")
                 url = (
-                    f"http://data.phishtank.com/data/{api_key}/online-valid.json.gz"
+                    f"https://data.phishtank.com/data/{urllib.parse.quote(api_key, safe='')}/online-valid.json.gz"
                     if api_key
-                    else "http://data.phishtank.com/data/online-valid.json"
+                    else "https://data.phishtank.com/data/online-valid.json"
                 )
                 raw_bytes, status, net_ms = self._safe_http_get(url)
 
@@ -529,7 +529,7 @@ class PhishTankAdapter(BaseBulkFeedAdapter):
                 return records
 
             except Exception as e:
-                logger.warning("PhishTank live fetch failed (%s); checking fallback.", e)
+                logger.warning("PhishTank live fetch failed (%s); checking fallback.", type(e).__name__)
                 if not self.config.allow_fallback:
                     raise
                 self.config = AdapterConfig(

@@ -17,6 +17,7 @@ import logging
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
@@ -180,7 +181,7 @@ class ThreatFeedAccessVerifier:
                 license_status="MIT License",
                 http_status=http_status,
                 total_ms=total_ms,
-                notes=f"Fetch failed: {e}",
+                notes=f"Fetch failed: {type(e).__name__}",
                 blocker="Network egress or endpoint unreachable",
                 required_action="Enable outbound HTTPS or use local mirror",
             )
@@ -244,7 +245,15 @@ class ThreatFeedAccessVerifier:
             )
 
     def verify_phishtank_access(self) -> SourceAccessReportItem:
-        endpoint = "http://data.phishtank.com/data/online-valid.json"
+        # PhishTank requires the application key in the feed URL path. Keep
+        # the credential out of reports and logs by storing only this redacted URL.
+        endpoint = "https://data.phishtank.com/data/<redacted>/online-valid.json"
+        api_key = os.environ.get("PHISHTANK_API_KEY", "").strip()
+        request_endpoint = (
+            f"https://data.phishtank.com/data/{urllib.parse.quote(api_key, safe='')}/online-valid.json"
+            if api_key
+            else endpoint
+        )
         t0 = time.perf_counter()
 
         if self.allow_sample:
@@ -274,8 +283,10 @@ class ThreatFeedAccessVerifier:
             )
 
         try:
-            payload, status, fetch_ms = self._safe_fetch(endpoint,
-                                                         headers={"User-Agent": f"phishtank/ZeroPhish (APIKey: CONFIGURED)"})
+            payload, status, fetch_ms = self._safe_fetch(
+                request_endpoint,
+                headers={"User-Agent": "phishtank/ZeroPhish"},
+            )
             t_parse = time.perf_counter()
             data = json.loads(payload)
             domains = {d.get("url", "").split("/")[2] for d in data if "/" in d.get("url", "")}
