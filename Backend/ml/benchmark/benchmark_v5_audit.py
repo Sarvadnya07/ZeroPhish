@@ -161,7 +161,7 @@ class BenchmarkIntegrityAuditor:
         execution_trace = {
             "cli_command": "python -m Backend.ml.data.pipeline evaluate-v5",
             "entry_point": "Backend/ml/data/pipeline.py -> main()",
-            "evaluator_module": "Backend/ml/benchmark/benchmark_v5.py -> BenchmarkV5Evaluator.evaluate_v5_benchmark()",
+            "evaluator_module": "Backend/ml/benchmark/benchmark_v5.py -> BenchmarkV5Evaluator.evaluate_v5_benchmark(allow_sample=True)",
             "dataset_loader": "Backend/ml/benchmark/benchmark_v5.py -> BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(allow_sample=True)",
             "splitter_module": "Backend/ml/data/splitting/disjoint_splitter.py -> DomainDisjointSplitter.create_4way_split()",
             "predictor_used_in_phase9": "MockURLPredictor (Identified Root Cause of Latency Discrepancy)",
@@ -338,8 +338,8 @@ class BenchmarkIntegrityAuditor:
                 {
                     "dataset_version": "v5",
                     "total_records": len(records),
-                    "live_benign_source": "Tranco Research Top 1M",
-                    "live_phishing_source": "OpenPhish Community Feed",
+                    "live_benign_source": "Not available; curated fixture only",
+                    "live_phishing_source": "Not available; curated fixture only",
                     "adversarial_source": "ZeroPhish Synthetic Red Team Suite",
                     "provenance_tracked_per_record": True,
                 },
