@@ -128,7 +128,7 @@ class ShadowCascadeManager:
         self.config = config
 
         self._semaphore = asyncio.Semaphore(config.max_concurrency)
-        self._cascade = URLDetectionCascade()
+        self._cascade = URLDetectionCascade(allow_mock=True)
         self._observations: Deque[ShadowCascadeObservation] = deque(maxlen=config.max_buffer_size)
 
         # Operational counters
