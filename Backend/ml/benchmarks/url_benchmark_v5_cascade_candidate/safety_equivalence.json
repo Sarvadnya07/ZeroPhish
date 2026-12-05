@@ -1,8 +1,8 @@
 {
-  "total_samples": 13,
-  "cascade_regressions_count": 0,
-  "cascade_regressions": [],
-  "cascade_only_false_positives": [],
-  "cascade_only_false_negatives": [],
-  "safety_gate_passed": true
+  "status": "MOCK_REFERENCE_ONLY",
+  "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+  "performance_claims_allowed": false,
+  "comparison_reference": "Full-hybrid MockURLPredictor output; not ground truth.",
+  "safety_gate_passed": null,
+  "reason": "Zero regressions against a mock reference that also missed the phishing holdout examples is not a valid safety acceptance result."
 }
