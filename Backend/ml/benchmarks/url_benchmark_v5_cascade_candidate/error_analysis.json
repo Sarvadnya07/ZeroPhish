@@ -1,4 +1,6 @@
 {
-  "fn_safety_violations": [],
-  "fn_safety_status": "ZERO_VIOLATIONS_DETECTED"
+  "status": "NOT_ANALYZED",
+  "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+  "performance_claims_allowed": false,
+  "reason": "Mock fixture outputs do not support production false-positive or false-negative analysis."
 }
