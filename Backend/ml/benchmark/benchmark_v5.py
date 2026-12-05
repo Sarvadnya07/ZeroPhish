@@ -573,6 +573,10 @@ class BenchmarkV5Evaluator:
                     "final_test_frozen": True,
                     "record_count": len(test_set),
                     "unique_domains": len({r.registered_domain for r in test_set}),
+                    "dataset_kind": "CURATED_FIXTURE",
+                    "source_provenance_status": "UNVERIFIED",
+                    "evaluation_eligible": False,
+                    "performance_claims_allowed": False,
                     "records": final_test_records,
                     "split_sha256": split_manifest.final_test_sha256,
                 },
@@ -618,8 +622,8 @@ class BenchmarkV5Evaluator:
         with open(V5_DIR / "error_analysis.json", "w", encoding="utf-8") as f:
             json.dump(
                 {
-                    "false_positive_analysis": "Hard negative CDNs and SaaS portals exhibit elevated perplexity without domain reputation signal.",
-                    "false_negative_analysis": "Adversarial homoglyphs and unusual ports evade pure lexical subword matching without rule fusion.",
+                    "false_positive_analysis": "NOT_ANALYZED: mock fixture results do not support production error analysis.",
+                    "false_negative_analysis": "NOT_ANALYZED: mock fixture results do not support production error analysis.",
                 },
                 f,
                 indent=2,
