@@ -14,7 +14,7 @@ from ml.cascade import CascadeStage, URLDetectionCascade
 
 @pytest.mark.asyncio
 async def test_hard_security_tests_determinism():
-    cascade = URLDetectionCascade()
+    cascade = URLDetectionCascade(allow_mock=True)
 
     # SSRF / Localhost targets
     ssrf_targets = [
