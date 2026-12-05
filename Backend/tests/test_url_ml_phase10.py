@@ -14,7 +14,7 @@ from ml.cascade import CascadePredictionResult, CascadeStage, ModelHealthStatus,
 
 @pytest.mark.asyncio
 async def test_cascade_hard_security_rule_precedence():
-    cascade = URLDetectionCascade()
+    cascade = URLDetectionCascade(allow_mock=True)
     res = await cascade.predict_cascade("http://127.0.0.1/admin")
     assert res.stage_reached == CascadeStage.STAGE_HARD_RULE
     assert res.final_score == 100.0
@@ -26,7 +26,7 @@ async def test_cascade_hard_security_rule_precedence():
 
 @pytest.mark.asyncio
 async def test_cascade_stages_and_telemetry():
-    cascade = URLDetectionCascade()
+    cascade = URLDetectionCascade(allow_mock=True)
     res = await cascade.predict_cascade("https://google.com/")
     assert res.stage_reached in (
         CascadeStage.STAGE_HEURISTICS,
