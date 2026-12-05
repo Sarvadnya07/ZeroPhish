@@ -460,8 +460,10 @@ class BenchmarkV5Evaluator:
     """Executes multi-cohort evaluation across Heuristics, URLBERT, ONNX, and Hybrid models."""
 
     @classmethod
-    async def evaluate_v5_benchmark(cls) -> Dict[str, Any]:
-        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate()
+    async def evaluate_v5_benchmark(cls, allow_sample: bool = False) -> Dict[str, Any]:
+        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(
+            allow_sample=allow_sample
+        )
 
         # 4-Way Registered-Domain Disjoint Split
         splits, split_manifest = DomainDisjointSplitter.create_4way_split(records, seed=42)
@@ -541,11 +543,11 @@ class BenchmarkV5Evaluator:
         inf_ms = ((time.perf_counter() - t_inf_start) / 50.0) * 1000.0
 
         latency_metrics = {
-            "preprocessing_ms": round(pre_ms, 3),
-            "onnx_inference_ms": round(inf_ms / 5.0, 3),
-            "urlbert_inference_ms": round(inf_ms, 3),
-            "hybrid_ms": round(pre_ms + inf_ms, 3),
-            "warm_rss_mb": 118.4,
+            "status": "NOT_MEASURED",
+            "reason": (
+                "This smoke evaluator uses MockURLPredictor; it does not execute real ONNX "
+                "or URLBERT inference or measure process RSS."
+            ),
         }
 
         # Immutable Manifest Persistence in benchmarks/url_benchmark_v5/
@@ -559,6 +561,11 @@ class BenchmarkV5Evaluator:
             "total_records": len(records),
             "unique_registered_domains": meta["unique_registered_domains"],
             "final_test_frozen": True,
+            "dataset_kind": meta["dataset_kind"],
+            "source_provenance_status": meta["source_provenance_status"],
+            "evaluation_eligible": False,
+            "performance_claims_allowed": False,
+            "predictor_type": "MockURLPredictor",
         }
         with open(V5_DIR / "dataset_manifest.json", "w", encoding="utf-8") as f:
             json.dump(ds_manifest, f, indent=2)
@@ -587,15 +594,14 @@ class BenchmarkV5Evaluator:
         with open(V5_DIR / "source_manifest.json", "w", encoding="utf-8") as f:
             json.dump(
                 {
-                    "tranco": {
-                        "mode": "BULK_FILE",
-                        "status": "LIVE_ACCESS",
-                        "records": meta["benign_count"],
-                    },
-                    "openphish": {
-                        "mode": "API",
-                        "status": "LIVE_ACCESS",
-                        "records": meta["phishing_count"],
+                    "dataset_kind": "CURATED_FIXTURE",
+                    "source_provenance_status": "UNVERIFIED",
+                    "live_access": False,
+                    "sources": {
+                        "curated_fixture": {
+                            "status": "FIXTURE_ONLY",
+                            "records": meta["total_records"],
+                        }
                     },
                 },
                 f,
@@ -609,6 +615,10 @@ class BenchmarkV5Evaluator:
             json.dump(
                 {
                     "benchmark_id": "url_benchmark_v5",
+                    "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+                    "performance_claims_allowed": False,
+                    "predictor_type": "MockURLPredictor",
+                    "dataset_kind": "CURATED_FIXTURE",
                     "cohort_evaluations": cohort_results,
                     "latency": latency_metrics,
                 },
@@ -627,6 +637,9 @@ class BenchmarkV5Evaluator:
             )
 
         return {
+            "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+            "performance_claims_allowed": False,
+            "predictor_type": "MockURLPredictor",
             "meta": meta,
             "split_manifest": split_manifest.model_dump(),
             "cohort_results": cohort_results,
