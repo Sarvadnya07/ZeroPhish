@@ -236,7 +236,7 @@ class StagingShadowEngine:
         """
         from ml.benchmark.benchmark_v5 import BenchmarkV5DatasetBuilder
 
-        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate()
+        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(allow_sample=True)
 
         # Build staging samples
         base_urls = [r.original_url for r in records]
