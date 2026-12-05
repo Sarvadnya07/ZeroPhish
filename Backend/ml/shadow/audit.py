@@ -90,7 +90,7 @@ class ShadowTelemetryAuditor:
         logger.info("Starting forensic shadow telemetry audit...")
 
         # 1. Load dataset
-        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate()
+        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(allow_sample=True)
         if sample_count:
             records = records[:sample_count]
             logger.info("Using %d samples for audit", len(records))
