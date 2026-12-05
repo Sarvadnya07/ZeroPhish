@@ -363,12 +363,15 @@ class TrancoAdapter(BaseBulkFeedAdapter):
             source_name="Tranco Research Top 1M",
             source_url="https://tranco-list.eu/",
             provider="Tranco Consortium",
-            license_type="MIT",
-            allowed_use="Research, Benchmarking, Production Evaluation",
-            redistribution_allowed=True,
-            commercial_use_allowed=True,
+            license_type="Mixed upstream provider terms; no blanket MIT license asserted",
+            allowed_use=(
+                "Research use subject to upstream provider terms; preserve the Tranco list ID and attribution; "
+                "review redistribution and commercial use before approval"
+            ),
+            redistribution_allowed=False,
+            commercial_use_allowed=False,
             operational_mode=self.config.mode,
-            status=SourceApprovalStatus.APPROVED,
+            status=SourceApprovalStatus.UNKNOWN,
         )
 
 
@@ -455,12 +458,15 @@ class OpenPhishAdapter(BaseBulkFeedAdapter):
             source_name="OpenPhish Community Feed",
             source_url="https://openphish.com/",
             provider="OpenPhish Ltd",
-            license_type="Open Data / Research Terms",
-            allowed_use="Threat Detection & Model Evaluation",
+            license_type="OpenPhish Community Feed Terms (research-only; written consent required for product use)",
+            allowed_use=(
+                "Non-commercial academic research only; product development, operational detection, "
+                "and redistribution require prior written consent or an applicable approved academic program"
+            ),
             redistribution_allowed=False,
-            commercial_use_allowed=True,
+            commercial_use_allowed=False,
             operational_mode=self.config.mode,
-            status=SourceApprovalStatus.APPROVED,
+            status=SourceApprovalStatus.RESTRICTED,
         )
 
 
