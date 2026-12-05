@@ -1,12 +1,13 @@
 {
-  "tranco": {
-    "mode": "BULK_FILE",
-    "status": "LIVE_ACCESS",
-    "records": 30
-  },
-  "openphish": {
-    "mode": "API",
-    "status": "LIVE_ACCESS",
-    "records": 30
+  "dataset_kind": "CURATED_FIXTURE",
+  "source_provenance_status": "UNVERIFIED",
+  "live_access": false,
+  "live_source_records": 0,
+  "performance_claims_allowed": false,
+  "sources": {
+    "curated_fixture": {
+      "status": "FIXTURE_ONLY",
+      "records": 60
+    }
   }
 }
