@@ -95,13 +95,30 @@ class URLDetectionCascade:
         onnx_upper_threshold: float = DEFAULT_ONNX_UPPER,
         onnx_predictor: Optional[URLPredictor] = None,
         urlbert_predictor: Optional[URLPredictor] = None,
+        allow_mock: bool = False,
     ) -> None:
+        missing_predictors = onnx_predictor is None or urlbert_predictor is None
+        supplied_mock = isinstance(onnx_predictor, MockURLPredictor) or isinstance(
+            urlbert_predictor, MockURLPredictor
+        )
+        if (missing_predictors or supplied_mock) and not allow_mock:
+            raise ValueError(
+                "Real ONNX and URLBERT predictors must be injected. "
+                "Pass allow_mock=True only for tests and curated fixture smoke runs."
+            )
+
         self.heuristics_lower = heuristics_lower_threshold
         self.heuristics_upper = heuristics_upper_threshold
         self.onnx_lower = onnx_lower_threshold
         self.onnx_upper = onnx_upper_threshold
         self.onnx_predictor = onnx_predictor or MockURLPredictor()
         self.urlbert_predictor = urlbert_predictor or MockURLPredictor()
+        self.predictor_mode = (
+            "MOCK_FIXTURE_ONLY"
+            if isinstance(self.onnx_predictor, MockURLPredictor)
+            or isinstance(self.urlbert_predictor, MockURLPredictor)
+            else "REAL_MODEL"
+        )
 
     async def predict_cascade(self, url: str) -> CascadePredictionResult:
         """Execute the cascade and return the prediction result with full telemetry."""
