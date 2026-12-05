@@ -101,25 +101,29 @@ class ModelMetrics(BaseModel):
 
     @model_validator(mode="after")
     def validate_evaluated_metrics(self) -> "ModelMetrics":
+        metric_fields = (
+            "evaluation_dataset",
+            "evaluation_run_id",
+            "accuracy",
+            "precision",
+            "recall",
+            "f1",
+            "total_inferences",
+            "avg_latency_ms",
+            "false_positive_rate",
+            "false_negative_rate",
+            "last_evaluated",
+        )
         if self.evaluation_status == ModelEvaluationStatus.EVALUATED:
-            required = (
-                "evaluation_dataset",
-                "evaluation_run_id",
-                "accuracy",
-                "precision",
-                "recall",
-                "f1",
-                "total_inferences",
-                "avg_latency_ms",
-                "false_positive_rate",
-                "false_negative_rate",
-                "last_evaluated",
-            )
-            missing = [name for name in required if getattr(self, name) is None]
+            missing = [name for name in metric_fields if getattr(self, name) is None]
             if missing:
                 raise ValueError(
                     "Evaluated model metrics require: " + ", ".join(missing)
                 )
+        elif any(getattr(self, name) is not None for name in metric_fields):
+            raise ValueError(
+                "Unevaluated model metrics must not contain performance measurements"
+            )
         return self
 
 
