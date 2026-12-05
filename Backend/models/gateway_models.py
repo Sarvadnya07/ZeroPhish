@@ -222,7 +222,14 @@ class GatewayScanResponse(BaseModel):
     )
 
     # Scoring
-    partial_score: float = Field(..., ge=0.0, le=100.0, description="T1 + T2 score (60% of final)")
+    partial_score: float = Field(
+        ..., ge=0.0, le=100.0,
+        description=(
+            "Provisional score from Tier 1+2 only, rescaled to 0-100 as if they were the "
+            "whole signal. Tier 3 has not run yet, so treat this and its verdict as "
+            "preliminary until `complete` is true."
+        ),
+    )
     final_score: Optional[float] = Field(None, ge=0.0, le=100.0, description="Full score (100%)")
     verdict: Verdict = Field(..., description="Final verdict")
 
