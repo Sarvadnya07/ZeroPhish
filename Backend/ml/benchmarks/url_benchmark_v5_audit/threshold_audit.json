@@ -1,6 +1,7 @@
 {
-  "provisional_production_threshold": 0.65,
-  "selected_on_split": "CALIBRATION / VALIDATION ONLY",
-  "final_test_threshold_leakage": false,
-  "status": "VALID_PROVISIONAL"
+  "status": "NOT_VALIDATED",
+  "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+  "threshold": 0.65,
+  "performance_claims_allowed": false,
+  "reason": "Threshold was selected using mock/heuristic fixture scores; it is not a production threshold."
 }
