@@ -162,7 +162,7 @@ class BenchmarkIntegrityAuditor:
             "cli_command": "python -m Backend.ml.data.pipeline evaluate-v5",
             "entry_point": "Backend/ml/data/pipeline.py -> main()",
             "evaluator_module": "Backend/ml/benchmark/benchmark_v5.py -> BenchmarkV5Evaluator.evaluate_v5_benchmark()",
-            "dataset_loader": "Backend/ml/benchmark/benchmark_v5.py -> BenchmarkV5DatasetBuilder.load_or_build_v5_candidate()",
+            "dataset_loader": "Backend/ml/benchmark/benchmark_v5.py -> BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(allow_sample=True)",
             "splitter_module": "Backend/ml/data/splitting/disjoint_splitter.py -> DomainDisjointSplitter.create_4way_split()",
             "predictor_used_in_phase9": "MockURLPredictor (Identified Root Cause of Latency Discrepancy)",
             "fusion_formula": "hybrid_score = 0.40 * heuristics + 0.60 * calibrated_ml",
@@ -172,7 +172,7 @@ class BenchmarkIntegrityAuditor:
             json.dump(execution_trace, f, indent=2)
 
         # 3. Load records and audit cohort overlaps
-        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate()
+        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(allow_sample=True)
         # The benchmark record type is structurally compatible with the splitter contract,
         # but the type checker treats list types as invariant. Cast at the boundary to avoid
         # a false-positive while preserving runtime behavior.
