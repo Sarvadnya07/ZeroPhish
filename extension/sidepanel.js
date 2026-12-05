@@ -238,12 +238,15 @@ function updateGauge(score) {
   if (threatScoreEl) threatScoreEl.innerText = Math.round(value);
 }
 
-function setVerdict(verdict, score) {
+function setVerdict(verdict, score, { preliminary = false } = {}) {
   if (!statusPill) return;
   const resolved = resolveVerdictState(verdict, score);
   statusPill.classList.remove('safe', 'suspicious', 'critical', 'offline', 'pending');
   statusPill.classList.add(resolved.cssClass);
-  if (verdictText) verdictText.innerText = resolved.label;
+  // A verdict computed from Tier 1+2 only can still change once Tier 3 (the
+  // highest-weighted tier) finishes, so label it instead of presenting it as final.
+  const suffix = preliminary ? ' (Preliminary - AI analysis pending)' : '';
+  if (verdictText) verdictText.innerText = resolved.label + suffix;
   if (verdictRange) verdictRange.innerText = resolved.range;
   if (verdictIcon) verdictIcon.innerText = resolved.icon;
 }
@@ -520,7 +523,7 @@ if (scanButton) {
       const partialScore = Math.round(gData.partial_score ?? t1Score);
 
       updateGauge(partialScore);
-      setVerdict(gData.verdict, partialScore);
+      setVerdict(gData.verdict, partialScore, { preliminary: true });
       emitTabVerdict(lastScannedTabId, gData.verdict);
       updatePipeline(2, 'Complete', 100);
 
