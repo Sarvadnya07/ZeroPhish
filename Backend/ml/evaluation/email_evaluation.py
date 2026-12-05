@@ -131,7 +131,6 @@ def ece_score(y: np.ndarray, probabilities: np.ndarray, bins: int = 15) -> float
         return None
     edges = np.linspace(0.0, 1.0, bins + 1)
     total = 0.0
-    predictions = (probabilities >= 0.5).astype(int)
     for index in range(bins):
         if index == bins - 1:
             mask = (probabilities >= edges[index]) & (probabilities <= edges[index + 1])
@@ -139,8 +138,8 @@ def ece_score(y: np.ndarray, probabilities: np.ndarray, bins: int = 15) -> float
             mask = (probabilities >= edges[index]) & (probabilities < edges[index + 1])
         if np.any(mask):
             confidence = float(np.mean(probabilities[mask]))
-            accuracy = float(np.mean(y[mask] == predictions[mask]))
-            total += float(np.sum(mask)) / len(y) * abs(accuracy - confidence)
+            observed_positive_rate = float(np.mean(y[mask]))
+            total += float(np.sum(mask)) / len(y) * abs(observed_positive_rate - confidence)
     return float(total)
 
 
@@ -355,7 +354,7 @@ def evaluate_transformer(
             "sample_count": int(len(calibration)),
             "threshold_for_fpr_at_most_5_percent": threshold,
             "metrics_at_selected_threshold": calculate_metrics(
-                cal_labels, calibration_probs[:, email_index], threshold
+                cal_labels, cal_probs[:, email_index], threshold
             ),
             "class_auc": class_auc,
             "latency": cal_latency,
