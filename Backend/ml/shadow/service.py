@@ -284,7 +284,7 @@ class ExtendedShadowService:
         """
         from ml.benchmark.benchmark_v5 import BenchmarkV5DatasetBuilder
 
-        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate()
+        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(allow_sample=True)
         test_samples = []
         for r in records:
             h_val, _ = await ThreatAnalyzer._analyze_links([r.model_input])
