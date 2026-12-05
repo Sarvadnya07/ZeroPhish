@@ -1,3 +1,5 @@
+> **DEPRECATED — NOT VALID MODEL-PERFORMANCE EVIDENCE.** This report uses curated fixture URLs and MockURLPredictor. Its latency, cost-savings, false-negative and rollout conclusions are not validated. Do not use them as production evidence.
+
 # ZeroPhish — Phase 10.1 Cascade Integrity Audit Report
 
 ## 1. Execution Trace & Invocation Breakdown
