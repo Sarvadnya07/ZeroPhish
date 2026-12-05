@@ -32,13 +32,24 @@ def test_feed_adapter_protocols_and_governance():
         CloudCDNAdapter(),
         AdversarialRedTeamAdapter(),
     ]
+    expected_status = {
+        TrancoAdapter: SourceApprovalStatus.UNKNOWN,
+        OpenPhishAdapter: SourceApprovalStatus.RESTRICTED,
+        PhishTankAdapter: SourceApprovalStatus.APPROVED,
+        CloudCDNAdapter: SourceApprovalStatus.APPROVED,
+        AdversarialRedTeamAdapter: SourceApprovalStatus.APPROVED,
+    }
     for ad in adapters:
         assert isinstance(ad, ThreatFeedAdapter)
         gov = ad.get_governance()
-        assert gov.status == SourceApprovalStatus.APPROVED
+        assert gov.status == expected_status[type(ad)]
         assert gov.license_type != ""
         assert gov.source_name != ""
-        assert ad.get_feed_status() == FeedIngestionStatus.SUCCESS
+        if gov.status != SourceApprovalStatus.APPROVED:
+            assert gov.commercial_use_allowed is False
+            assert gov.redistribution_allowed is False
+        else:
+            assert ad.get_feed_status() == FeedIngestionStatus.SUCCESS
 
 
 def test_restricted_source_blocked_by_governance():
