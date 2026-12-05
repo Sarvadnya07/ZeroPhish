@@ -1,5 +1,6 @@
 {
-  "hard_negative_samples": 10,
-  "cascade_fpr_on_hard_negatives": 0.0,
-  "notes": "Legitimate CDN and cloud SaaS domains resolved safely via Heuristics and ONNX gate"
+  "status": "NOT_MEASURED",
+  "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+  "performance_claims_allowed": false,
+  "reason": "Mock predictor output on curated fixtures cannot establish hard-negative false-positive rate."
 }
