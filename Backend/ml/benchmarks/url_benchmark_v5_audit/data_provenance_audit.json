@@ -1,8 +1,12 @@
 {
-  "dataset_version": "v5",
+  "dataset_version": "v5-curated-fixture",
   "total_records": 60,
-  "live_benign_source": "Tranco Research Top 1M",
-  "live_phishing_source": "OpenPhish Community Feed",
-  "adversarial_source": "ZeroPhish Synthetic Red Team Suite",
-  "provenance_tracked_per_record": true
+  "dataset_kind": "CURATED_FIXTURE",
+  "source_provenance_status": "UNVERIFIED",
+  "live_source_records": 0,
+  "source_breakdown": {
+    "curated_fixture": 60
+  },
+  "performance_claims_allowed": false,
+  "reason": "The builder does not fetch Tranco or OpenPhish; old source labels and per-record provenance claims were unsupported."
 }
