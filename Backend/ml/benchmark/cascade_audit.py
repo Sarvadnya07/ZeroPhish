@@ -105,7 +105,7 @@ class CascadeIntegrityAuditor:
                 "full_hybrid_score": round(hybrid_score, 2),
                 "full_hybrid_pred": hybrid_pred,
                 "disagreement": (casc_pred != hybrid_pred),
-                "prediction_source": "REAL_CASCADE_GATING",
+                "prediction_source": "MOCK_CASCADE_SMOKE_FIXTURE",
             }
             stage_traces.append(trace_item)
 
