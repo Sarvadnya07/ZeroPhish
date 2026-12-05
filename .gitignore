@@ -18,7 +18,6 @@
 venv/
 env/
 ENV/
-.env/
 
 # Python Bytecode & Cache
 __pycache__/
@@ -51,6 +50,7 @@ wheels/
 .coverage.*
 coverage.xml
 htmlcov/
+/coverage/
 *.cover
 scratch/.pytest_tmp/
 
@@ -61,6 +61,8 @@ out/
 Frontend/.next/
 Frontend/out/
 *.tsbuildinfo
+.pnpm-store/
+.playwright/
 .turbo/
 
 # Logs & Temporary Files

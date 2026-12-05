@@ -7,7 +7,7 @@ uvicorn[standard]==0.32.1
 # ==============================
 # AI / ML Components
 # ==============================
-google-generativeai==0.8.3
+google-genai==3.7.0
 transformers==5.10.4
 torch==2.13.0
 sentencepiece==0.2.2
@@ -16,7 +16,7 @@ onnxruntime==1.29.0
 # ==============================
 # Data Models & Validation
 # ==============================
-pydantic==2.10.5
+pydantic==2.14.4
 pydantic-settings==2.7.1
 email-validator==2.2.0
 
@@ -26,7 +26,7 @@ email-validator==2.2.0
 # Imported directly by vision/security.py (ImageSecurityValidator / ImagePixelDecoder).
 # Was previously satisfied only transitively; declared explicitly so a clean
 # install from this file cannot silently disable the vision router.
-Pillow==12.3.0
+Pillow==13.0.0
 
 # ==============================
 # Domain & Network Analysis
@@ -69,7 +69,7 @@ loguru==0.7.3
 python-multipart==0.0.32
 
 # DNS lookups for SPF/DMARC validation (optional, graceful fallback without it)
-dnspython==2.7.0
+dnspython==2.9.2
 
 # TOTP MFA support (optional, graceful stub without it)
 pyotp==2.9.0
@@ -78,6 +78,7 @@ pyotp==2.9.0
 # Database & Authentication
 # ==============================
 sqlalchemy==2.0.52
+psycopg2-binary==2.9.13
 alembic==1.20.0
 pyjwt==2.15.0
 

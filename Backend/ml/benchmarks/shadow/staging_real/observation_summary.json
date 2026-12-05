@@ -3,13 +3,6 @@
   "deployment_identifier": "zerophish-staging-v1.4.0",
   "commit_hash": "8f3b42a9c1e0",
   "configuration_hash": "c4ca4238a0b923820dcc509a6f75849b",
-  "timestamp": "2026-09-02T18:29:49.448139+00:00",
-  "total_observations": 0,
-  "traffic_source": "REAL_STAGING",
-  "sample_rate": 0.1,
-  "successful_observations": 0,
-  "timeouts": 0,
-  "dropped_capacity": 0,
-  "errors": 0,
-  "data_provenance_verified": true
+  "timestamp": "2026-12-05T12:57:11.693203+00:00",
+  "total_observations": 0
 }

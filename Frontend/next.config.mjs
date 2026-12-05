@@ -32,14 +32,19 @@ const clerkOrigins = Array.from(
   )
 );
 
-const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || "http://localhost:8001";
+const isProduction = process.env.NODE_ENV === "production";
+const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || (isProduction ? "" : "http://localhost:8001");
 const gatewayOrigins = Array.from(
   new Set(
     [
-      "http://localhost:8001",
-      "http://127.0.0.1:8001",
-      "http://localhost:8000",
-      "http://127.0.0.1:8000",
+      ...(isProduction
+        ? []
+        : [
+            "http://localhost:8001",
+            "http://127.0.0.1:8001",
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+          ]),
       gatewayUrl,
     ].filter(Boolean)
   )
@@ -47,7 +52,7 @@ const gatewayOrigins = Array.from(
 
 const cspHeader = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${clerkOrigins.join(" ")}`,
+  `script-src 'self' 'unsafe-inline'${isProduction ? "" : " 'unsafe-eval'"} ${clerkOrigins.join(" ")}`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   `img-src 'self' data: blob: https://img.clerk.com ${clerkOrigins.join(" ")}`,
   "font-src 'self' data: https://fonts.gstatic.com",
@@ -60,6 +65,7 @@ const cspHeader = [
 ].join("; ");
 
 const nextConfig = {
+  output: "standalone",
   typescript: {
     ignoreBuildErrors: false,
   },

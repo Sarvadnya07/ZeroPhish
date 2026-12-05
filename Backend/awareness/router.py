@@ -137,12 +137,12 @@ def user_progress(
     response_model=List[LeaderboardEntry],
     summary="Global leaderboard",
 )
-def leaderboard(
+async def leaderboard(
     limit: int = Query(20, ge=1, le=100),
     _: User = Depends(require_auth),
 ) -> List[LeaderboardEntry]:
     """Return the top users by XP and detection score."""
-    return AwarenessService.leaderboard(limit=limit)
+    return await AwarenessService.leaderboard(limit=limit)
 
 
 # ---------- Simulated Campaigns ----------

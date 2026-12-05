@@ -24,6 +24,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const pathname = usePathname();
   const router = useRouter();
 
+  React.useEffect(() => {
+    if (!loading && !user) {
+      router.replace("/login");
+    }
+  }, [loading, user, router]);
+
   if (loading) {
     return (
       <div className="flex h-screen items-center justify-center bg-[#050505]">
@@ -33,7 +39,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   if (!user) {
-    if (typeof window !== "undefined") router.replace("/login");
     return null;
   }
 

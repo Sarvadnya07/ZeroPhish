@@ -105,13 +105,14 @@ async def test_failure_injection_gemini_rate_limit_trips_circuit_breaker():
     assert fb_result['verdict'] == 'SAFE'
     assert fb_result['confidence'] == 0.5
 
-def test_persistence_across_process_restart():
+@pytest.mark.asyncio
+async def test_persistence_across_process_restart():
     tmp_db = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
     tmp_db.close()
     db_path = Path(tmp_db.name)
     db_url = f'sqlite:///{db_path}'
     try:
-        engine1 = create_engine(db_url)
+        engine1 = create_engine(db_url, connect_args={'check_same_thread': False})
         Base.metadata.create_all(bind=engine1)
         session_factory1 = sessionmaker(autocommit=False, autoflush=False, bind=engine1)
         repo1 = SQLIncidentRepository(session_factory1)
@@ -126,14 +127,14 @@ def test_persistence_across_process_restart():
             final_score=92.0,
             evidence=['punycode', 'urgency_cues'],
         )
-        created = repo1.save(incident)
+        created = await repo1.save(incident)
         assert created.id == 'inc_acceptance_999'
         engine1.dispose()
 
-        engine2 = create_engine(db_url)
+        engine2 = create_engine(db_url, connect_args={'check_same_thread': False})
         session_factory2 = sessionmaker(autocommit=False, autoflush=False, bind=engine2)
         repo2 = SQLIncidentRepository(session_factory2)
-        recovered = repo2.get_by_id('inc_acceptance_999')
+        recovered = await repo2.get_by_id('inc_acceptance_999')
         assert recovered is not None
         assert recovered.id == 'inc_acceptance_999'
         assert recovered.sender == 'attacker@spoofed-phish.net'

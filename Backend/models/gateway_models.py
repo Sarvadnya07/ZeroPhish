@@ -249,6 +249,7 @@ class GatewayScanResponse(BaseModel):
     )
     weights: ScoringWeights = Field(default_factory=ScoringWeights)
     cached: bool = False
+    owner_id: Optional[str] = Field(default=None, description="Authoritative authenticated owner/actor identifier")
     sender: Optional[EmailStr] = None
     subject: Optional[str] = Field(None, max_length=500)
 

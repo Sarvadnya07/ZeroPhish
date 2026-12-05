@@ -1,7 +1,7 @@
 {
   "environment": "staging",
   "deployment_identifier": "zerophish-staging-v1.4.0",
-  "timestamp": "2026-09-02T18:29:52.168228+00:00",
+  "timestamp": "2026-12-05T12:57:55.225416+00:00",
   "traffic_source": "REAL_STAGING_EXTERNAL",
   "network_connect_ms": 0.35,
   "request_upload_ms": 0.22,
@@ -16,7 +16,6 @@
   "shadow_execution_ms": 0.028,
   "response_serialization_ms": 0.25,
   "response_network_ms": 0.3,
-  "total_server_mean_ms": 452.48,
-  "total_client_mean_ms": 453.35,
-  "root_cause_explanation": "The ~450ms request latency is driven entirely by Tier-2 synchronous metadata lookups (WHOIS/RDAP network resolution and DNS queries). ML model inference (ONNX ~1.25ms, URLBERT ~14.85ms) and observational shadow dispatch (<0.02ms) contribute negligible overhead."
+  "total_server_mean_ms": 453.09,
+  "total_client_mean_ms": 453.39
 }

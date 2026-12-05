@@ -3,8 +3,11 @@ Unit tests for Backend/awareness/service.py.
 Covers lesson management, quiz evaluations, campaign tracking, and leaderboard rankings.
 """
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 
+from auth.models import User, UserRole
 from awareness.models import (
     CampaignCreate,
     LessonCreate,
@@ -24,7 +27,8 @@ def clean_awareness_state():
     _campaigns.clear()
 
 
-def test_awareness_lesson_and_quiz():
+@pytest.mark.asyncio
+async def test_awareness_lesson_and_quiz():
     """Test lesson creation, quiz submission with scoring, and progress tracking."""
     lesson_data = LessonCreate(
         title="Identifying Typosquatting",
@@ -63,10 +67,19 @@ def test_awareness_lesson_and_quiz():
     assert len(progress.lessons_completed) == 1
     assert progress.xp >= 50
 
-    # Leaderboard
-    board = AwarenessService.leaderboard()
+    # Leaderboard (verify display_name resolves cleanly via AuthService without NameError)
+    mock_user = User(
+        id="user-abc",
+        clerk_user_id="clerk_abc",
+        email="abc@example.com",
+        full_name="Alice Defender",
+        role=UserRole.USER,
+    )
+    with patch("awareness.service.AuthService.get_user_by_id", new=AsyncMock(return_value=mock_user)):
+        board = await AwarenessService.leaderboard()
     assert len(board) >= 1
     assert board[0].user_id == "user-abc"
+    assert board[0].display_name == "Alice Defender"
 
 
 def test_awareness_campaign_lifecycle():

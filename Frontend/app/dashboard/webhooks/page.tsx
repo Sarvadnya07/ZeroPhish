@@ -19,15 +19,21 @@ export default function WebhooksPage() {
   const [form, setForm] = useState({ url: "", events: [] as string[], description: "" });
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
     setLoading(true);
+    setError(null);
     const [s, d] = await Promise.allSettled([
       api.webhooks.list(token),
       api.webhooks.deliveries(token).catch(() => []),
     ]);
-    if (s.status === "fulfilled") setSubs(s.value);
+    if (s.status === "fulfilled") {
+      setSubs(s.value);
+    } else {
+      setError((s.reason as Error)?.message || "Failed to load webhook subscriptions");
+    }
     if (d.status === "fulfilled") setDeliveries(d.value as any[]);
     setLoading(false);
   }, [token]);
@@ -38,18 +44,26 @@ export default function WebhooksPage() {
     e.preventDefault();
     if (!token) return;
     setCreating(true);
+    setError(null);
     try {
       const sub = await api.webhooks.create(form, token);
       setSubs(prev => [sub, ...prev]);
       setShowCreate(false);
       setForm({ url: "", events: [], description: "" });
+    } catch (err: any) {
+      setError(err?.message || "Failed to create webhook subscription");
     } finally { setCreating(false); }
   };
 
   const handleDelete = async (id: string) => {
     if (!token) return;
-    await api.webhooks.delete(id, token).catch(() => {});
-    setSubs(prev => prev.filter(s => s.id !== id));
+    setError(null);
+    try {
+      await api.webhooks.delete(id, token);
+      setSubs(prev => prev.filter(s => s.id !== id));
+    } catch (err: any) {
+      setError(err?.message || "Failed to delete webhook subscription");
+    }
   };
 
   const toggleEvent = (ev: string) => {
@@ -87,6 +101,13 @@ export default function WebhooksPage() {
           </button>
         ))}
       </div>
+
+      {error && (
+        <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center justify-between">
+          <span>{error}</span>
+          <button onClick={() => setError(null)} className="text-red-300 hover:text-white ml-2">Dismiss</button>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 text-cyan-400 animate-spin" /></div>

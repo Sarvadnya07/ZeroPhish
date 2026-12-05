@@ -1,18 +1,15 @@
 {
   "environment": "staging",
   "deployment_identifier": "zerophish-staging-v1.7.0",
-  "workload_run_id": "rollout50_0d79f0f0eee0",
+  "workload_run_id": "rollout50_1be01c0b51b7",
   "workload_version": "v1.7.0",
   "traffic_source": "REAL_STAGING_EXTERNAL",
   "operator_approval": "APPROVED_BY_OPERATOR",
   "previous_sample_rate": 0.25,
   "configured_sample_rate": 0.5,
-  "timestamp": "2026-09-02T18:29:52.213243+00:00",
+  "timestamp": "2026-12-05T12:57:55.263456+00:00",
   "requests_dispatched": 2000,
   "observations_recorded": 1000,
   "realized_sample_rate": 0.5,
-  "errors": 0,
-  "timeouts": 0,
-  "capacity_drops": 0,
-  "critical_false_negatives": 0
+  "errors": 0
 }

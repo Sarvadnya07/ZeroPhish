@@ -64,13 +64,25 @@ class DnsValidator:
 
         dmarc_policy = None
         dmarc_pct = 100
+        dmarc_pct_invalid = False
         if dmarc_rec:
             # Parse policy: p=none, p=quarantine, p=reject
             pol_m = re.search(r"p=(\w+)", dmarc_rec, re.IGNORECASE)
             dmarc_policy = pol_m.group(1).lower() if pol_m else None
-            # Parse percentage
-            pct_m = re.search(r"pct=(\d+)", dmarc_rec, re.IGNORECASE)
-            dmarc_pct = int(pct_m.group(1)) if pct_m else 100
+            # Parse percentage defensively (untrusted external DNS data)
+            pct_m = re.search(r"pct=(-?\d+)", dmarc_rec, re.IGNORECASE)
+            if pct_m:
+                try:
+                    raw_pct = int(pct_m.group(1))
+                    if 0 <= raw_pct <= 100:
+                        dmarc_pct = raw_pct
+                    else:
+                        dmarc_pct_invalid = True
+                        dmarc_pct = max(0, min(100, raw_pct))
+                        logger.warning("Out-of-range DMARC pct=%s for %s; clamped to %d", raw_pct, domain, dmarc_pct)
+                except ValueError:
+                    dmarc_pct_invalid = True
+                    dmarc_pct = 100
 
         # Compute penalty (higher penalty = worse security)
         penalty = 0
@@ -78,7 +90,7 @@ class DnsValidator:
             penalty += PENALTY_NO_SPF
         if not dmarc_rec:
             penalty += PENALTY_NO_DMARC
-        if dmarc_policy in (None, "none"):
+        if dmarc_policy in (None, "none") or dmarc_pct_invalid:
             penalty += PENALTY_WEAK_DMARC
 
         clean_domain = str(domain).replace("\n", "").replace("\r", "")

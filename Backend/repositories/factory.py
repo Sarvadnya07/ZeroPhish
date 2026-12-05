@@ -210,11 +210,16 @@ def get_cache_backend() -> CacheBackend:
                     async def clear_prefix(self, prefix: str) -> int:
                         cleared = 0
                         try:
-                            keys = await self._client.keys(f"{prefix}*")
-                            if keys:
-                                cleared = await self._client.delete(*keys)
+                            batch: list[str] = []
+                            async for key in self._client.scan_iter(match=f"{prefix}*", count=200):
+                                batch.append(key)
+                                if len(batch) >= 200:
+                                    cleared += int(await self._client.delete(*batch))
+                                    batch.clear()
+                            if batch:
+                                cleared += int(await self._client.delete(*batch))
                         except Exception as e:
-                            logger.debug("Redis keys/delete error for prefix %s: %s", prefix, e)
+                            logger.debug("Redis scan_iter/delete error for prefix %s: %s", prefix, e)
                         cleared_fb = await self._fallback.clear_prefix(prefix)
                         return max(cleared, cleared_fb)
 

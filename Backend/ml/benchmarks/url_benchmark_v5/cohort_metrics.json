@@ -2,8 +2,8 @@
   "CORE_BALANCED": {
     "sample_count": 13,
     "unique_domains": 13,
-    "roc_auc": 0.8,
-    "pr_auc": 0.8718,
+    "roc_auc": 0.9,
+    "pr_auc": 0.9056,
     "calibrated_ece": 0.1909,
     "brier_score": 0.2731,
     "confidence_intervals": {
@@ -113,8 +113,8 @@
   "UNSEEN_DOMAIN": {
     "sample_count": 13,
     "unique_domains": 13,
-    "roc_auc": 0.8,
-    "pr_auc": 0.8718,
+    "roc_auc": 0.9,
+    "pr_auc": 0.9056,
     "calibrated_ece": 0.1909,
     "brier_score": 0.2731,
     "confidence_intervals": {

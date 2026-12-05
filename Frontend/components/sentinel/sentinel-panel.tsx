@@ -11,24 +11,36 @@ import { TacticalActions } from "./tactical-actions"
 import { TechLogs } from "./tech-logs"
 import { LIVE_IDLE_STATE } from "@/lib/sentinel-data"
 import type { ScanResult } from "@/lib/sentinel-data"
-import { gatewayScanResponseToScanResult, tier1ReportToScanResult, type GatewayScanResponse, type Tier1Report } from "@/lib/live-tier1"
+import { useAuth } from "@/lib/auth-context"
+import { gatewayScanResponseToScanResult, type GatewayScanResponse, type Tier1Report } from "@/lib/live-tier1"
 
 export function SentinelPanel() {
+  const { token, loading: authLoading } = useAuth()
   const [scanData, setScanData] = useState<ScanResult>(LIVE_IDLE_STATE)
   const [logsOpen, setLogsOpen] = useState(false)
   const [liveStatus, setLiveStatus] = useState<"online" | "offline" | "connecting">("connecting")
 
   useEffect(() => {
+    if (authLoading) return
     setScanData(LIVE_IDLE_STATE)
     setLogsOpen(false)
+
+    if (!token) {
+      setLiveStatus("offline")
+      return
+    }
 
     const baseUrl =
       process.env.NEXT_PUBLIC_GATEWAY_URL ||
       process.env.NEXT_PUBLIC_ZEROPHISH_BACKEND_URL ||
       "http://127.0.0.1:8001"
+    const authHeaders: Record<string, string> = { Authorization: `Bearer ${token}` }
+
     let closed = false
-    let es: EventSource | null = null
+    let streamActive = false
+    let streamAbort: AbortController | null = null
     let latestPollTimer: ReturnType<typeof setInterval> | null = null
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
     let lastSeenEventKey = ""
 
     function eventKey(report: GatewayScanResponse | Tier1Report): string {
@@ -44,25 +56,32 @@ export function SentinelPanel() {
       lastSeenEventKey = eventKey(data)
     }
 
-
     async function bootstrapLatest() {
       try {
-        const res = await fetch(`${baseUrl}/tier1/latest`, { cache: "no-store" })
+        const res = await fetch(`${baseUrl}/tier1/latest`, {
+          cache: "no-store",
+          headers: authHeaders,
+          credentials: "include",
+        })
         if (!res.ok) return
         const data = (await res.json()) as Tier1Report | null
         if (data && !closed) {
           applyLiveReport(data)
         }
       } catch {
-        // ignore
+        // ignore network errors during initial bootstrap
       }
     }
 
     async function pollLatest() {
-      if (es?.readyState === 1) return // Optimization: Skip polling if SSE stream is active
+      if (streamActive) return
 
       try {
-        const res = await fetch(`${baseUrl}/tier1/latest`, { cache: "no-store" })
+        const res = await fetch(`${baseUrl}/tier1/latest`, {
+          cache: "no-store",
+          headers: authHeaders,
+          credentials: "include",
+        })
         if (!res.ok) return
         const data = (await res.json()) as Tier1Report | null
         if (!data || closed) return
@@ -72,57 +91,92 @@ export function SentinelPanel() {
           setLiveStatus("online")
         }
       } catch {
-        // ignore
+        // ignore polling error; stream/reconnect handles live recovery
       }
     }
 
-    function connect() {
+    async function connectStream(backoffMs = 1200) {
+      if (closed) return
       setLiveStatus("connecting")
-      es = new EventSource(`${baseUrl}/tier1/stream`)
+      streamAbort = new AbortController()
 
-      es.onmessage = (ev) => {
-        try {
-          const data = JSON.parse(ev.data) as Tier1Report
-          applyLiveReport(data)
-          setLiveStatus("online")
-        } catch {
-          // ignore
+      try {
+        const res = await fetch(`${baseUrl}/tier1/stream`, {
+          headers: { ...authHeaders, Accept: "text/event-stream" },
+          credentials: "include",
+          cache: "no-store",
+          signal: streamAbort.signal,
+        })
+
+        if (!res.ok || !res.body) {
+          throw new Error(`SSE HTTP ${res.status}`)
         }
+
+        streamActive = true
+        setLiveStatus("online")
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ""
+
+        while (!closed) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const frames = buffer.split(/\r?\n\r?\n/)
+          buffer = frames.pop() ?? ""
+
+          for (const frame of frames) {
+            const lines = frame.split(/\r?\n/)
+            let eventType = "message"
+            const dataLines: string[] = []
+            for (const line of lines) {
+              if (line.startsWith("event:")) {
+                eventType = line.slice(6).trim()
+              } else if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).trimStart())
+              }
+            }
+            if (eventType === "ping") {
+              setLiveStatus("online")
+              continue
+            }
+            if (dataLines.length > 0) {
+              try {
+                const parsed = JSON.parse(dataLines.join("\n")) as Tier1Report
+                applyLiveReport(parsed)
+                setLiveStatus("online")
+              } catch {
+                // ignore malformed SSE frame
+              }
+            }
+          }
+        }
+      } catch {
+        // fall through to offline/reconnect below
+      } finally {
+        streamActive = false
+        streamAbort = null
       }
 
-      es.addEventListener("ping", () => {
-        setLiveStatus("online")
-      })
-
-      es.onerror = () => {
-        if (closed) return
+      if (!closed) {
         setLiveStatus("offline")
-        try {
-          es?.close()
-        } catch {
-          // ignore
-        }
-        es = null
-        setTimeout(() => {
-          if (!closed) connect()
-        }, 1200)
+        reconnectTimer = setTimeout(() => {
+          if (!closed) void connectStream(Math.min(backoffMs * 2, 10_000))
+        }, backoffMs)
       }
     }
 
-    bootstrapLatest()
-    connect()
-    latestPollTimer = setInterval(pollLatest, 2000)
+    void bootstrapLatest()
+    void connectStream()
+    latestPollTimer = setInterval(pollLatest, 2500)
 
     return () => {
       closed = true
       if (latestPollTimer) clearInterval(latestPollTimer)
-      try {
-        es?.close()
-      } catch {
-        // ignore
-      }
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      streamAbort?.abort()
     }
-  }, [])
+  }, [authLoading, token])
 
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col bg-[#050505] px-4 lg:px-8" suppressHydrationWarning>

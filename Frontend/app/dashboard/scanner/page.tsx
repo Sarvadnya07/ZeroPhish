@@ -24,27 +24,11 @@ export default function ScannerPage() {
     setScanning(true);
     setError(null);
 
-    const formData = new FormData();
-    formData.append("file", file);
-
     try {
-      const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL ?? "http://localhost:8001";
-      const res = await fetch(`${gatewayUrl}/email/scan-eml`, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${token}`,
-        },
-        body: formData,
-      });
-
-      if (!res.ok) {
-        throw new Error("Failed to scan file");
-      }
-
-      const data = await res.json();
+      const data = await api.email.scanEml(file, token);
       setResult(data);
     } catch (err: any) {
-      setError(err.message);
+      setError(err?.message || "Failed to scan file");
     } finally {
       setScanning(false);
     }

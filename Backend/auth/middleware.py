@@ -1,17 +1,9 @@
 """
 ZeroPhish Authorization & Security Middleware.
 
-This module provides FastAPI dependencies for authenticating Clerk session tokens,
-enforcing server-side Role-Based Access Control (RBAC), and performing CSRF
-protection for state-changing operations.
-
-Key features:
-- Token extraction from Authorization header or session cookie
-- CSRF protection using Origin/Referer header validation
-- User retrieval and creation via AuthService
-- Role-based access control (Admin, Analyst, User, Read-only)
-- Audit logging for authorization decisions
-- Suspended account detection
+Provides FastAPI dependencies for authenticating Clerk session tokens,
+enforcing server-side Role-Based Access Control (RBAC), and performing strict
+URL-origin CSRF protection for cookie-authenticated state-changing operations.
 """
 
 from __future__ import annotations
@@ -19,13 +11,14 @@ from __future__ import annotations
 import logging
 import os
 import urllib.parse
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from fastapi import Depends, HTTPException, Request, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
-from security.audit_logger import AuditLogger
+from security.audit_logger import AuditLogger, log_authz_csrf_blocked
+from security.env import resolve_runtime_env
 
 from .clerk import ClerkTokenVerifier, ClerkVerificationError
 from .models import User, UserRole
@@ -33,6 +26,9 @@ from .service import AuthService
 
 logger = logging.getLogger(__name__)
 _bearer = HTTPBearer(auto_error=False)
+
+_DEV_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 # ---------- Configuration ----------
@@ -48,15 +44,16 @@ class SecurityConfig(BaseModel):
         """Load configuration from environment."""
         raw_origins = os.getenv("ALLOWED_ORIGINS", "")
         allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
-        if not allowed_origins:
+        if not allowed_origins and resolve_runtime_env() != "production":
             allowed_origins = [
                 "http://localhost:3000",
                 "http://127.0.0.1:3000",
                 "http://localhost:8000",
                 "http://localhost:8001",
+                "http://127.0.0.1:8001",
             ]
         cookie_name = os.getenv("SESSION_COOKIE_NAME", "zp_session")
-        csrf_enabled = os.getenv("CSRF_PROTECTION_ENABLED", "true").lower() == "true"
+        csrf_enabled = os.getenv("CSRF_PROTECTION_ENABLED", "true").strip().lower() == "true"
         return cls(
             allowed_origins=allowed_origins,
             csrf_protection_enabled=csrf_enabled,
@@ -64,7 +61,122 @@ class SecurityConfig(BaseModel):
         )
 
 
+def _get_security_config() -> SecurityConfig:
+    """Resolve current security configuration from environment."""
+    return SecurityConfig.from_env()
+
+
 _config = SecurityConfig.from_env()
+
+
+# ---------- Strict Origin Parsing ----------
+def _parse_strict_origin(raw_origin: str) -> Optional[Tuple[str, str, int]]:
+    """
+    Strictly parse an Origin header into (scheme, hostname_lower, port).
+    Rejects malformed origins, credentials, paths/queries/fragments, or unknown schemes.
+    """
+    if not raw_origin or not isinstance(raw_origin, str):
+        return None
+    raw_origin = raw_origin.strip()
+    if any(c in raw_origin for c in ("\r", "\n", "\x00", " ")):
+        return None
+    try:
+        parsed = urllib.parse.urlparse(raw_origin)
+    except ValueError:
+        return None
+
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        return None
+    if parsed.username or parsed.password:
+        return None
+    if parsed.path not in ("", "/") or parsed.params or parsed.query or parsed.fragment:
+        return None
+    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not hostname:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    effective_port = port if port is not None else _DEFAULT_PORTS[scheme]
+    return scheme, hostname, effective_port
+
+
+def _parse_referer_origin(raw_referer: str) -> Optional[Tuple[str, str, int]]:
+    """Strictly parse a Referer URL into its origin tuple (scheme, hostname_lower, port)."""
+    if not raw_referer or not isinstance(raw_referer, str):
+        return None
+    raw_referer = raw_referer.strip()
+    if any(c in raw_referer for c in ("\r", "\n", "\x00")):
+        return None
+    try:
+        parsed = urllib.parse.urlparse(raw_referer)
+    except ValueError:
+        return None
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        return None
+    if parsed.username or parsed.password:
+        return None
+    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not hostname:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    effective_port = port if port is not None else _DEFAULT_PORTS[scheme]
+    return scheme, hostname, effective_port
+
+
+def _parse_request_host(request: Request) -> Optional[Tuple[str, str, int]]:
+    """Parse the request's scheme and Host header into (scheme, hostname_lower, port)."""
+    host_header = (request.headers.get("host") or "").strip()
+    if not host_header or any(c in host_header for c in ("\r", "\n", "\x00", " ", "/", "@")):
+        return None
+    scheme = (request.url.scheme or "http").lower()
+    if scheme not in ("http", "https"):
+        scheme = "https"
+    try:
+        parsed = urllib.parse.urlparse(f"{scheme}://{host_header}")
+        hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+        if not hostname:
+            return None
+        port = parsed.port
+        effective_port = port if port is not None else _DEFAULT_PORTS[scheme]
+        return scheme, hostname, effective_port
+    except ValueError:
+        return None
+
+
+def _is_origin_allowed(
+    candidate: Tuple[str, str, int],
+    request_origin: Tuple[str, str, int],
+    allowed_origins: List[str],
+    is_production: bool,
+) -> bool:
+    """Verify exact (scheme, hostname, port) origin match against allowed origins or same-origin."""
+    cand_scheme, cand_host, cand_port = candidate
+
+    # 1. Exact same-origin check (scheme, host, port match request host)
+    req_scheme, req_host, req_port = request_origin
+    if cand_host == req_host and cand_port == req_port:
+        # In production, enforce matching scheme (or HTTPS behind TLS-terminating proxy)
+        if not is_production or cand_scheme == req_scheme or cand_scheme == "https":
+            return True
+
+    # 2. Exact match against configured ALLOWED_ORIGINS
+    for allowed in allowed_origins:
+        parsed_allowed = _parse_strict_origin(allowed)
+        if parsed_allowed and parsed_allowed == candidate:
+            return True
+
+    # 3. Non-production convenience: allow exact loopback hostnames only (never substring!)
+    if not is_production and cand_host in _DEV_LOCAL_HOSTS and cand_scheme in ("http", "https"):
+        return True
+
+    return False
 
 
 # ---------- Token Extraction ----------
@@ -81,7 +193,8 @@ def _extract_token(
     if credentials and credentials.credentials:
         return credentials.credentials, False
 
-    cookie_token = request.cookies.get("__session") or request.cookies.get(_config.cookie_name)
+    cfg = _get_security_config()
+    cookie_token = request.cookies.get("__session") or request.cookies.get(cfg.cookie_name)
     if cookie_token:
         return cookie_token, True
 
@@ -91,83 +204,69 @@ def _extract_token(
 # ---------- CSRF Protection ----------
 def _validate_csrf(request: Request) -> None:
     """
-    Validate that the request origin/referer matches the allowed host.
-
-    This is a basic CSRF mitigation for cookie-based authentication.
-    For state-changing methods (POST, PUT, DELETE, PATCH), we require:
-    - The Origin header, if present, must be in the ALLOWED_ORIGINS list,
-      or must match the current host (for same-origin requests).
-    - If Origin is absent, the Referer header must be from the same host.
-
-    Raises:
-        HTTPException (403) if validation fails.
+    Validate strict Origin/Referer for cookie-authenticated state-changing requests.
     """
-    if not _config.csrf_protection_enabled:
+    cfg = _get_security_config()
+    if not cfg.csrf_protection_enabled:
         return
 
     if request.method not in ("POST", "PUT", "DELETE", "PATCH"):
-        return  # Safe methods don't need CSRF protection
+        return
 
-    host = request.headers.get("host")
-    if not host:
+    req_origin = _parse_request_host(request)
+    if not req_origin:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Missing Host header",
+            detail="Missing or malformed Host header",
         )
 
-    # If we have an Origin header
+    is_production = resolve_runtime_env() == "production"
+
     origin = request.headers.get("origin")
-    if origin:
-        parsed_origin = urllib.parse.urlparse(origin).netloc
-        # Check if origin is allowed by configuration or matches host
-        if (
-            origin in _config.allowed_origins
-            or parsed_origin == host
-            or "localhost" in parsed_origin
-            or "127.0.0.1" in parsed_origin
+    if origin is not None:
+        parsed_origin = _parse_strict_origin(origin)
+        if parsed_origin and _is_origin_allowed(
+            parsed_origin, req_origin, cfg.allowed_origins, is_production
         ):
             return
-        # Otherwise, reject
-        logger.warning("CSRF Origin mismatch: origin=%s, host=%s", origin, host)
+        log_authz_csrf_blocked(request.url.path, origin)
+        logger.warning("CSRF Origin mismatch: origin=%s", origin[:100])
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF origin check failed",
         )
 
-    # If no Origin, fall back to Referer
     referer = request.headers.get("referer")
-    if referer:
-        parsed_ref = urllib.parse.urlparse(referer).netloc
-        if parsed_ref == host or "localhost" in parsed_ref or "127.0.0.1" in parsed_ref:
+    if referer is not None:
+        parsed_ref = _parse_referer_origin(referer)
+        if parsed_ref and _is_origin_allowed(
+            parsed_ref, req_origin, cfg.allowed_origins, is_production
+        ):
             return
-        logger.warning("CSRF Referer mismatch: referer=%s, host=%s", referer, host)
+        log_authz_csrf_blocked(request.url.path, referer)
+        logger.warning("CSRF Referer mismatch: referer=%s", referer[:100])
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF referer check failed",
         )
 
-    # Both headers missing – for non-browser clients this may be fine,
-    # but for security we can reject or allow based on a flag.
-    # We'll allow for simplicity, but log a warning.
-    logger.warning("CSRF: No Origin or Referer header for state-changing request.")
+    # Cookie-authenticated state-changing request with BOTH Origin and Referer missing:
+    # reject unless an explicit X-Requested-With / X-CSRF-Token header is provided in non-prod.
+    log_authz_csrf_blocked(request.url.path, "[missing_origin_and_referer]")
+    logger.warning("CSRF: Missing Origin and Referer headers on cookie-authenticated %s %s", request.method, request.url.path)
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="CSRF validation failed: Origin or Referer header required for cookie-authenticated requests",
+    )
 
 
 # ---------- Main Authentication Dependency ----------
-async def require_auth(request: Request, token_info: tuple[Optional[str], bool] = Depends(_extract_token)) -> User:
+async def require_auth(
+    request: Request,
+    token_info: tuple[Optional[str], bool] = Depends(_extract_token),
+) -> User:
     """
     Authenticate the request and return the application User.
-
-    This is the primary dependency for any protected endpoint.
-
-    Steps:
-    1. Extract token from header or cookie.
-    2. Perform CSRF validation for state-changing requests using cookie auth.
-    3. Verify the token via ClerkTokenVerifier.
-    4. Retrieve or create the user via AuthService.
-    5. Check that the user account is not suspended.
-
-    Raises:
-        HTTPException 401/403/404 as appropriate.
     """
     token, from_cookie = token_info
     if not token:
@@ -176,17 +275,15 @@ async def require_auth(request: Request, token_info: tuple[Optional[str], bool] 
             detail="Authentication required",
         )
 
-    # CSRF protection is only needed for cookie-based auth on state-changing methods
     if from_cookie:
         _validate_csrf(request)
 
-    # Verify the token
     try:
         payload = ClerkTokenVerifier.verify_token(token)
     except ClerkVerificationError as e:
         logger.info("Token verification failed: %s", e.message)
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=e.status_code if e.status_code in (401, 403, 500) else status.HTTP_401_UNAUTHORIZED,
             detail=e.message,
         )
 
@@ -194,14 +291,12 @@ async def require_auth(request: Request, token_info: tuple[Optional[str], bool] 
     email = payload["email"]
     full_name = payload["full_name"]
 
-    # Get or create the application user
     user = await AuthService.get_or_create_user(
         clerk_user_id=clerk_user_id,
         email=email,
         full_name=full_name,
     )
 
-    # Check if account is suspended
     if user.status.value == "suspended":
         logger.warning("Suspended user attempted access: user_id=%s", user.id)
         raise HTTPException(
@@ -209,53 +304,35 @@ async def require_auth(request: Request, token_info: tuple[Optional[str], bool] 
             detail="Account is suspended",
         )
 
-    # Attach the request metadata for auditing (optional)
     request.state.user = user
     return user
 
 
 # ---------- Role-Based Access Control ----------
 def require_role(*roles: UserRole):
-    """
-    Dependency factory: restricts endpoint to users with one of the specified roles.
+    """Dependency factory: restricts endpoint to users with one of the specified roles."""
 
-    Usage:
-        @router.get("/admin")
-        async def admin_endpoint(user: User = Depends(require_role(UserRole.ADMIN))):
-            ...
-
-    Args:
-        *roles: One or more UserRole enum values.
-
-    Returns:
-        A FastAPI dependency that returns the authenticated User if authorized.
-    """
-
-    async def _check(current_user: User = Depends(require_auth)) -> User:
+    async def _check(request: Request, current_user: User = Depends(require_auth)) -> User:
         if current_user.role not in roles:
-            # Log the authorization failure
             AuditLogger.log_event(
                 event_type="AUTHZ_DENIED",
                 user_id=current_user.id,
                 details={
                     "user_role": current_user.role.value,
                     "required_roles": [r.value for r in roles],
-                    "path": getattr(current_user, "_request", {}).get("url", "unknown"),
+                    "path": request.url.path,
                 },
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Requires one of roles: {[r.value for r in roles]}",
             )
-        # Optionally log success as well (could be noisy; keep debug)
         logger.debug("Authorized user %s with role %s", current_user.id, current_user.role.value)
         return current_user
 
     return _check
 
 
-# Convenience aliases for common roles
-# Some enum versions use READ_ONLY, while others use READONLY; support both.
 _readonly_role = getattr(UserRole, "READ_ONLY", getattr(UserRole, "READONLY", UserRole.ADMIN))
 
 require_admin = require_role(UserRole.ADMIN)
@@ -263,7 +340,6 @@ require_analyst = require_role(UserRole.ADMIN, UserRole.ANALYST)
 require_readonly = require_role(UserRole.ADMIN, UserRole.ANALYST, _readonly_role)
 
 
-# Optional: dependency to attach request user to request state (for logging)
 async def attach_user(user: User = Depends(require_auth)) -> User:
     """Dependency that also attaches user to request.state for use in route handlers."""
     return user

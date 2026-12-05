@@ -13,6 +13,7 @@ Supports async/await, configurable thresholds, timeouts, and metrics.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -226,15 +227,8 @@ class CircuitBreaker:
         should_reject = False
         rejection_state = CircuitState.OPEN
 
-        if self._redis_client:
-            try:
-                dist_state_val = await self._redis_client.get(f"circuit:{self.name}:state")
-                if dist_state_val:
-                    self._state = CircuitState(dist_state_val)
-            except Exception as e:
-                logger.debug("Circuit '%s': Redis state poll failed: %s", self.name, e)
-
         async with self._lock:
+            await self._sync_from_redis()
             if self._state == CircuitState.OPEN:
                 if self._should_attempt_reset():
                     self._transition_to(CircuitState.HALF_OPEN)
@@ -299,10 +293,10 @@ class CircuitBreaker:
         if self._state == CircuitState.HALF_OPEN:
             self._half_open_probe_in_flight = False
             self._metrics.record_half_open_success()
-            self._transition_to(CircuitState.CLOSED)
             self._failure_count = 0
             self._failure_timestamps = []
             self._opened_at = None
+            self._transition_to(CircuitState.CLOSED)
             logger.info("Circuit '%s' probe succeeded; restored to CLOSED", self.name)
 
         elif self._state == CircuitState.CLOSED:
@@ -318,10 +312,10 @@ class CircuitBreaker:
         if self._state == CircuitState.HALF_OPEN:
             self._half_open_probe_in_flight = False
             self._metrics.record_half_open_failure()
-            self._transition_to(CircuitState.OPEN)
             self._opened_at = now
             self._failure_timestamps = [now]
             self._failure_count = 1
+            self._transition_to(CircuitState.OPEN)
             logger.warning("Circuit '%s' probe failed; returned to OPEN", self.name)
             return
 
@@ -333,31 +327,67 @@ class CircuitBreaker:
             self._failure_count = len(self._failure_timestamps)
 
             if self._failure_count >= self.failure_threshold:
-                self._transition_to(CircuitState.OPEN)
                 self._opened_at = now
+                self._transition_to(CircuitState.OPEN)
                 logger.error(
                     "Circuit '%s' OPENED after %d failures in %.2fs window",
                     self.name, self._failure_count, self.window,
                 )
+
+    async def _sync_from_redis(self) -> None:
+        """Synchronize circuit breaker state and timestamps from Redis if configured."""
+        if not self._redis_client:
+            return
+        try:
+            dist_raw = await self._redis_client.get(f"circuit:{self.name}:state")
+            if not dist_raw:
+                return
+            if isinstance(dist_raw, str) and dist_raw.lstrip().startswith("{"):
+                data = json.loads(dist_raw)
+                if isinstance(data, dict) and "state" in data:
+                    self._state = CircuitState(data["state"])
+                    self._opened_at = data.get("opened_at")
+                    self._failure_count = int(data.get("failure_count", self._failure_count))
+                    self._last_failure_time = data.get("last_failure_time")
+                    if self._state == CircuitState.OPEN and self._opened_at is None:
+                        self._opened_at = time.time()
+            else:
+                self._state = CircuitState(str(dist_raw))
+                if self._state == CircuitState.OPEN and self._opened_at is None:
+                    self._opened_at = time.time()
+        except Exception as e:
+            logger.debug("Circuit '%s': Redis state poll failed: %s", self.name, e)
+
+    def _publish_state_to_redis(self) -> None:
+        if not self._redis_client:
+            return
+        payload = json.dumps(
+            {
+                "state": self._state.value,
+                "opened_at": self._opened_at,
+                "failure_count": self._failure_count,
+                "last_failure_time": self._last_failure_time,
+            }
+        )
+        ttl_seconds = max(int(self.timeout * 2), 60)
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                self._redis_client.set(
+                    f"circuit:{self.name}:state",
+                    payload,
+                    ex=ttl_seconds,
+                )
+            )
+        except Exception as e:
+            logger.debug("Circuit '%s': Failed to publish distributed state to Redis: %s", self.name, e)
 
     def _transition_to(self, new_state: CircuitState) -> None:
         old_state = self._state
         self._state = new_state
         self._metrics.record_state_transition(old_state, new_state)
         logger.info("Circuit '%s': %s -> %s", self.name, old_state.value, new_state.value)
-
-        # Update Redis distributed key if active
-        if self._redis_client:
-            try:
-                asyncio.create_task(
-                    self._redis_client.set(
-                        f"circuit:{self.name}:state",
-                        new_state.value,
-                        ex=int(self.timeout * 2),
-                    )
-                )
-            except Exception as e:
-                logger.debug("Circuit '%s': Failed to publish distributed state to Redis: %s", self.name, e)
+        self._publish_state_to_redis()
 
     def reset(self) -> None:
         """Manually reset the circuit to CLOSED state."""
@@ -367,6 +397,7 @@ class CircuitBreaker:
         self._last_failure_time = None
         self._opened_at = None
         self._half_open_probe_in_flight = False
+        self._publish_state_to_redis()
         logger.info("Circuit '%s' manually reset to CLOSED", self.name)
 
     async def async_reset(self) -> None:
@@ -378,6 +409,11 @@ class CircuitBreaker:
             self._last_failure_time = None
             self._opened_at = None
             self._half_open_probe_in_flight = False
+            if self._redis_client:
+                try:
+                    await self._redis_client.delete(f"circuit:{self.name}:state")
+                except Exception as e:
+                    logger.debug("Circuit '%s': Failed to delete distributed state in Redis: %s", self.name, e)
             logger.info("Circuit '%s' manually reset to CLOSED (async)", self.name)
 
     def get_status(self) -> Dict[str, Any]:

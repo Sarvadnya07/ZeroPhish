@@ -66,7 +66,7 @@ from webhooks.models import WebhookSubscription
 def sqlite_session_factory(tmp_path):
     """Create an isolated SQLite database with fresh schema for testing."""
     db_file = tmp_path / "test_p1_reliability.db"
-    engine = create_engine(f"sqlite:///{db_file}")
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
     yield factory
@@ -77,7 +77,8 @@ def sqlite_session_factory(tmp_path):
 # 1. Database Transaction Rollback on Failure
 # ============================================================================
 
-def test_user_repository_rollback_on_error(sqlite_session_factory):
+@pytest.mark.asyncio
+async def test_user_repository_rollback_on_error(sqlite_session_factory):
     repo = SQLUserRepository(sqlite_session_factory)
     user = UserInDB(
         id="u1",
@@ -93,13 +94,14 @@ def test_user_repository_rollback_on_error(sqlite_session_factory):
 
     with patch("sqlalchemy.orm.Session.commit", side_effect=RuntimeError("Simulated DB Write Error")):
         with pytest.raises(RuntimeError, match="Simulated DB Write Error"):
-            repo.save(user)
+            await repo.save(user)
 
-    fetched = repo.get_by_id("u1")
+    fetched = await repo.get_by_id("u1")
     assert fetched is None
 
 
-def test_incident_repository_rollback_on_error(sqlite_session_factory):
+@pytest.mark.asyncio
+async def test_incident_repository_rollback_on_error(sqlite_session_factory):
     repo = SQLIncidentRepository(sqlite_session_factory)
     incident = Incident(
         id="inc-1",
@@ -113,9 +115,9 @@ def test_incident_repository_rollback_on_error(sqlite_session_factory):
 
     with patch("sqlalchemy.orm.Session.commit", side_effect=RuntimeError("Simulated DB Incident Error")):
         with pytest.raises(RuntimeError, match="Simulated DB Incident Error"):
-            repo.save(incident)
+            await repo.save(incident)
 
-    fetched = repo.get_by_id("inc-1")
+    fetched = await repo.get_by_id("inc-1")
     assert fetched is None
 
 
@@ -155,7 +157,8 @@ async def test_scan_result_repository_rollback_on_error(sqlite_session_factory):
     assert fetched is None
 
 
-def test_analytics_repository_rollback_on_error(sqlite_session_factory):
+@pytest.mark.asyncio
+async def test_analytics_repository_rollback_on_error(sqlite_session_factory):
     repo = SQLAnalyticsRepository(sqlite_session_factory)
     event_data = {
         "scan_id": "scan-anal-1",
@@ -172,13 +175,14 @@ def test_analytics_repository_rollback_on_error(sqlite_session_factory):
 
     with patch("sqlalchemy.orm.Session.commit", side_effect=RuntimeError("Simulated Analytics DB Error")):
         with pytest.raises(RuntimeError, match="Simulated Analytics DB Error"):
-            repo.record_scan_event(event_data)
+            await repo.record_scan_event(event_data)
 
-    summary = repo.get_dashboard_summary()
+    summary = await repo.get_dashboard_summary()
     assert summary.total_scans_today == 0
 
 
-def test_webhook_repository_rollback_on_error(sqlite_session_factory):
+@pytest.mark.asyncio
+async def test_webhook_repository_rollback_on_error(sqlite_session_factory):
     repo = SQLWebhookRepository(sqlite_session_factory)
     sub = WebhookSubscription(
         id="sub-p1-1",
@@ -190,9 +194,9 @@ def test_webhook_repository_rollback_on_error(sqlite_session_factory):
 
     with patch("sqlalchemy.orm.Session.commit", side_effect=RuntimeError("Simulated Webhook DB Error")):
         with pytest.raises(RuntimeError, match="Simulated Webhook DB Error"):
-            repo.save_subscription(sub)
+            await repo.save_subscription(sub)
 
-    fetched = repo.get_subscription("sub-p1-1")
+    fetched = await repo.get_subscription("sub-p1-1")
     assert fetched is None
 
 

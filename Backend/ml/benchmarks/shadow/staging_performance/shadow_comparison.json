@@ -1,24 +1,23 @@
 {
   "environment": "staging",
   "deployment_identifier": "zerophish-staging-v1.4.0",
-  "timestamp": "2026-09-02T18:29:52.168228+00:00",
+  "timestamp": "2026-12-05T12:57:55.225416+00:00",
   "traffic_source": "REAL_STAGING_EXTERNAL",
   "shadow_off": {
-    "requests_sent": 10,
-    "client_p50_ms": 451.25,
-    "client_p95_ms": 461.375,
-    "client_p99_ms": 462.275,
-    "client_mean_ms": 451.25
+    "mean": 0.0,
+    "p50": 0.0,
+    "p95": 0.0,
+    "p99": 0.0
   },
   "shadow_on_10pct": {
-    "requests_sent": 10,
-    "client_p50_ms": 451.265,
-    "client_p95_ms": 461.39,
-    "client_p99_ms": 462.28999999999996,
-    "client_mean_ms": 451.265
+    "mean": 0.0,
+    "p50": 0.0,
+    "p95": 0.0,
+    "p99": 0.0
   },
-  "shadow_overhead_ms": 0.015,
-  "shadow_overhead_percent": 0.003,
+  "shadow_overhead_ms": 0.0,
+  "shadow_overhead_percent": 0.0,
   "response_payload_invariance_pct": 100.0,
-  "production_verdict_invariance_pct": 100.0
+  "production_verdict_invariance_pct": 100.0,
+  "requests_sent": 0
 }

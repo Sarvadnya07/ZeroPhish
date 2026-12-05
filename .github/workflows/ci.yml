@@ -139,30 +139,11 @@ jobs:
       - name: Verify resolved security versions
         run: |
           pnpm list next sharp js-yaml --depth 10
-          node -e "const p=require('./package.json'); if(p.dependencies.next !== '16.3.8') process.exit(1)"
+          node -e "const p=require('./package.json'); if(p.dependencies.next !== '16.5.0') process.exit(1)"
 
       - name: Audit frontend dependencies
-        # Fails on ANY high/critical advisory except the single documented
-        # upstream-blocked advisory (braces GHSA-vfj7-8cjw-p6xm: no patched
-        # release exists upstream; see SECURITY.md "Accepted Upstream
-        # Exceptions"). Build-tool chain only; not production-runtime reachable.
         run: |
-          set +e
-          pnpm audit --audit-level=high --json > pnpm-audit.json
-          set -e
-          node -e "
-            const fs = require('fs');
-            const a = JSON.parse(fs.readFileSync('pnpm-audit.json', 'utf8'));
-            const allowed = new Set(['GHSA-vfj7-8cjw-p6xm']);
-            const advisories = Object.values(a.advisories || {});
-            const blocking = advisories.filter(x => !allowed.has(x.github_advisory_id));
-            if (blocking.length) {
-              console.error('Blocking advisories:');
-              for (const x of blocking) console.error('- ' + x.github_advisory_id + ' ' + x.module_name + ' ' + x.severity);
-              process.exit(1);
-            }
-            for (const x of advisories) console.log('Allowed (documented upstream-blocked): ' + x.github_advisory_id + ' ' + x.module_name + ' ' + x.severity);
-          "
+          pnpm audit --audit-level=high
 
       - name: TypeScript type check
         run: pnpm exec tsc --noEmit
@@ -185,14 +166,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Validate manifest JSON
+      - name: Set up Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: Run extension automated tests
+        run: node --test extension/lib.test.mjs
+
+      - name: Validate manifest JSON & icons
         run: |
-          python3 -c "import json; d=json.load(open('extension/manifest.json')); assert d.get('manifest_version') == 3; print('Manifest v3 valid:', d.get('name'))"
+          python3 -c "import json, pathlib; d=json.load(open('extension/manifest.json')); assert d.get('manifest_version') == 3; assert all((pathlib.Path('extension')/p).exists() for p in d['icons'].values()); print('Manifest v3 valid:', d.get('name'))"
 
       - name: Package extension bundle
         run: |
           cd extension
-          zip -r ../zerophish-extension-${{ github.sha }}.zip . -x "*.git*"
+          zip -r ../zerophish-extension-${{ github.sha }}.zip . -x "*.git*" -x "*.test.mjs"
 
       - name: Upload immutable extension artifact
         uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
@@ -219,3 +208,13 @@ jobs:
           file: ./Backend/Dockerfile
           push: false
           tags: zerophish/backend:${{ github.sha }}
+
+      - name: Build frontend production image (verification only)
+        uses: docker/build-push-action@471d1dc4e07e5cdedd4c2171150001c434f0b7a4 # v6.15.0
+        with:
+          context: ./Frontend
+          file: ./Frontend/Dockerfile
+          push: false
+          build-args: |
+            NEXT_PUBLIC_GATEWAY_URL=http://localhost:8001
+          tags: zerophish/frontend:${{ github.sha }}

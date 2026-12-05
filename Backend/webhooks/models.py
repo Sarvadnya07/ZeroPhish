@@ -7,11 +7,60 @@ All timestamps are timezone‑aware datetime objects (UTC).
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, HttpUrl, field_validator
+
+_RESERVED_WEBHOOK_HEADERS = {
+    "content-type",
+    "content-length",
+    "host",
+    "connection",
+    "transfer-encoding",
+    "upgrade",
+    "te",
+    "trailer",
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "x-api-key",
+    "x-zerophish-signature",
+    "x-zerophish-event",
+    "x-zerophish-timestamp",
+    "x-zerophish-delivery-id",
+}
+_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+_CONTROL_CHARS_RE = re.compile(r"[\r\n\x00-\x1f\x7f]")
+
+
+def sanitize_webhook_headers(headers: Dict[str, str], *, strict: bool = True) -> Dict[str, str]:
+    """Validate and sanitize custom webhook headers against injection and security overrides."""
+    cleaned: Dict[str, str] = {}
+    for raw_key, raw_value in (headers or {}).items():
+        key = str(raw_key)
+        value = str(raw_value)
+        if _CONTROL_CHARS_RE.search(key) or _CONTROL_CHARS_RE.search(value):
+            if strict:
+                raise ValueError(f"Header '{key}' contains invalid control characters or CRLF")
+            continue
+        if not _HEADER_NAME_RE.match(key):
+            if strict:
+                raise ValueError(f"Invalid HTTP header name '{key}'")
+            continue
+        key_lower = key.lower()
+        if key_lower in _RESERVED_WEBHOOK_HEADERS or key_lower.startswith("x-zerophish-"):
+            if strict:
+                raise ValueError(f"Header key '{key}' is reserved")
+            continue
+        if not value.strip():
+            if strict:
+                raise ValueError(f"Header value for '{key}' cannot be empty")
+            continue
+        cleaned[key] = value.strip()
+    return cleaned
 
 
 class WebhookEventType(str, Enum):
@@ -54,15 +103,8 @@ class WebhookSubscription(BaseModel):
     @field_validator("headers")
     @classmethod
     def validate_headers(cls, v: Dict[str, str]) -> Dict[str, str]:
-        """Ensure header keys are not reserved and values are non‑empty."""
-        reserved = {"content-type", "x-zerophish-signature", "x-zerophish-event",
-                    "x-zerophish-timestamp", "x-zerophish-delivery-id"}
-        for key, value in v.items():
-            if key.lower() in reserved:
-                raise ValueError(f"Header key '{key}' is reserved")
-            if not value or not value.strip():
-                raise ValueError(f"Header value for '{key}' cannot be empty")
-        return v
+        """Ensure header keys are safe, not reserved, and free of CRLF/control chars."""
+        return sanitize_webhook_headers(v, strict=True)
 
     @field_validator("events")
     @classmethod
@@ -90,14 +132,7 @@ class WebhookSubscriptionCreate(BaseModel):
     @field_validator("headers")
     @classmethod
     def validate_headers(cls, v: Dict[str, str]) -> Dict[str, str]:
-        reserved = {"content-type", "x-zerophish-signature", "x-zerophish-event",
-                    "x-zerophish-timestamp", "x-zerophish-delivery-id"}
-        for key, value in v.items():
-            if key.lower() in reserved:
-                raise ValueError(f"Header key '{key}' is reserved")
-            if not value or not value.strip():
-                raise ValueError(f"Header value for '{key}' cannot be empty")
-        return v
+        return sanitize_webhook_headers(v, strict=True)
 
 
 class WebhookDelivery(BaseModel):

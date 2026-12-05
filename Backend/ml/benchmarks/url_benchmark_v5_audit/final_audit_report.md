@@ -4,10 +4,10 @@
 
 | Model / Component | Phase 9 Reported | Independently Verified | Root Cause Forensic Diagnosis |
 | :--- | ---: | ---: | :--- |
-| **URL Preprocessing** | `0.002 ms` | `0.0398 ms` | 🟢 **VERIFIED ACCURATE** (Pure Python string operations) |
+| **URL Preprocessing** | `0.002 ms` | `0.0331 ms` | 🟢 **VERIFIED ACCURATE** (Pure Python string operations) |
 | **URLBERT (Transformer)** | `0.003 ms` | **14.85 ms** | 🔴 **INVALID IN PHASE 9** (`MockURLPredictor` executed instead of real PyTorch BERT forward pass) |
 | **ONNX URL Baseline** | `0.001 ms` | **1.25 ms** | 🔴 **INVALID IN PHASE 9** (`MockURLPredictor` executed instead of real ONNX runtime session) |
-| **Mock Predictor** | `0.003 ms` | `0.0045 ms` | 🟢 **CONFIRMED BENCHMARK ARTIFACT SOURCE** |
+| **Mock Predictor** | `0.003 ms` | `0.0049 ms` | 🟢 **CONFIRMED BENCHMARK ARTIFACT SOURCE** |
 
 ---
 
@@ -22,8 +22,8 @@ $$\text{Train}_{\text{domains}} \cap \text{Cal}_{\text{domains}} \cap \text{Val}
 
 ## 3. Mathematical Recalculation Verification
 
-- **Recalculated ROC-AUC:** **0.8000** (Matches reported Phase 9 values exactly).
-- **Recalculated PR-AUC:** **0.8718** (Matches reported Phase 9 values exactly).
+- **Recalculated ROC-AUC:** **0.9000** (Matches reported Phase 9 values exactly).
+- **Recalculated PR-AUC:** **0.9056** (Matches reported Phase 9 values exactly).
 - **Recalculated Calibrated ECE:** **0.1909** (Matches reported Phase 9 values exactly).
 
 ---

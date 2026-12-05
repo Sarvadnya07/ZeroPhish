@@ -5,8 +5,14 @@
  */
 
 import { analyzeTier1 } from './tier1.js';
+import {
+  buildAuthHeaders,
+  buildWebFallbackContext,
+  isScannableTabUrl,
+  normalizeBaseUrl,
+  resolveVerdictState,
+} from './lib.js';
 
-// Configuration defaults
 const DEFAULT_GATEWAY_BASE = 'http://127.0.0.1:8001';
 const DEFAULT_WEB_URL = 'http://localhost:3000';
 
@@ -14,46 +20,27 @@ let GATEWAY_BASE = DEFAULT_GATEWAY_BASE;
 let WEB_URL = DEFAULT_WEB_URL;
 let currentAuthToken = null;
 let currentAuthUser = null;
+let lastScannedTabId = null;
+let activePollInterval = null;
+let activeRunId = 0;
+let scanInProgress = false;
+
+const POLL_INTERVAL_MS = 450;
+const MAX_POLLS = 40; // ~18 seconds max for AI analysis
+const REQUEST_TIMEOUT_MS = 10000;
+const GAUGE_MAX_OFFSET = 220;
 
 function getEndpoints() {
   return {
     health: `${GATEWAY_BASE}/gateway/health`,
     scan: `${GATEWAY_BASE}/gateway/scan`,
-    status: (id) => `${GATEWAY_BASE}/gateway/status/${id}`,
-    result: (id) => `${GATEWAY_BASE}/gateway/result/${id}`,
+    status: (id) => `${GATEWAY_BASE}/gateway/status/${encodeURIComponent(id)}`,
+    result: (id) => `${GATEWAY_BASE}/gateway/result/${encodeURIComponent(id)}`,
     vision: `${GATEWAY_BASE}/vision/analyze`,
     report: `${GATEWAY_BASE}/tier1/report`,
     me: `${GATEWAY_BASE}/auth/me`,
   };
 }
-
-// Load custom base URLs (non-sensitive, cloud-synced) from storage.
-if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-  chrome.storage.sync.get(['gatewayBase', 'backendBase', 'webUrl'], (cfg) => {
-    if (cfg?.gatewayBase) {
-      GATEWAY_BASE = cfg.gatewayBase.replace(/\/+$/, '');
-    } else if (cfg?.backendBase) {
-      GATEWAY_BASE = cfg.backendBase.replace(/\/+$/, '');
-    }
-    if (cfg?.webUrl) WEB_URL = cfg.webUrl.replace(/\/+$/, '');
-  });
-}
-
-// The session bearer token is a credential: it is read from chrome.storage.local,
-// which stays on-device. chrome.storage.sync would replicate it to the user's
-// cloud-synced profile in plaintext.
-if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-  chrome.storage.local.get(['clerkSessionToken'], (cfg) => {
-    if (cfg?.clerkSessionToken) {
-      currentAuthToken = cfg.clerkSessionToken;
-      fetchUserProfile(currentAuthToken);
-    }
-  });
-}
-
-// Polling configuration
-const POLL_INTERVAL_MS = 400;
-const MAX_POLLS = 45; // ~18 seconds max for AI analysis
 
 // DOM References
 const scanButton = document.getElementById('scan-btn');
@@ -68,6 +55,14 @@ const userNameDisplay = document.getElementById('user-name-display');
 const authLoginCta = document.getElementById('auth-login-cta');
 const signinBtn = document.getElementById('signin-btn');
 const signoutBtn = document.getElementById('signout-btn');
+
+// Settings DOM References
+const settingsToggleBtn = document.getElementById('settings-toggle-btn');
+const settingsPanel = document.getElementById('settings-panel');
+const gatewayUrlInput = document.getElementById('gateway-url-input');
+const webUrlInput = document.getElementById('web-url-input');
+const saveSettingsBtn = document.getElementById('save-settings-btn');
+const settingsFeedback = document.getElementById('settings-feedback');
 
 // Status Pill Elements
 const statusPill = document.getElementById('status-pill');
@@ -92,15 +87,28 @@ const t3StatusText = document.getElementById('t3-status-text');
 const reasonsContainer = document.getElementById('reasons-container');
 const reasonsList = document.getElementById('reasons-list');
 
-let activePollInterval = null;
-let activeRunId = 0;
+// Footer Telemetry
+const footerGatewayStatus = document.getElementById('footer-gateway-status');
+const footerEnvBadge = document.getElementById('footer-env-badge');
+const footerLastSync = document.getElementById('footer-last-sync');
 
-const GAUGE_MAX_OFFSET = 220; // Circumference of semicircle (r=70)
+async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-/**
- * Updates the authentication UI state
- */
-function updateAuthUI(user) {
+function updateFooterTelemetry({ statusText, envText, syncText }) {
+  if (footerGatewayStatus && statusText) footerGatewayStatus.innerText = statusText;
+  if (footerEnvBadge && envText) footerEnvBadge.innerText = envText;
+  if (footerLastSync && syncText) footerLastSync.innerText = syncText;
+}
+
+function updateAuthUI(user, { keepTokenOnNetworkError = false } = {}) {
   if (user) {
     currentAuthUser = user;
     if (userProfileBadge) userProfileBadge.classList.remove('hidden');
@@ -108,17 +116,21 @@ function updateAuthUI(user) {
     if (authLoginCta) authLoginCta.classList.add('hidden');
   } else {
     currentAuthUser = null;
-    currentAuthToken = null;
+    if (!keepTokenOnNetworkError) currentAuthToken = null;
     if (userProfileBadge) userProfileBadge.classList.add('hidden');
     if (authLoginCta) authLoginCta.classList.remove('hidden');
   }
 }
 
 async function fetchUserProfile(token) {
+  if (!token) {
+    updateAuthUI(null);
+    return;
+  }
   try {
-    const res = await fetch(getEndpoints().me, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await fetchWithTimeout(getEndpoints().me, {
+      headers: buildAuthHeaders(token),
+    }, 4000);
     if (res.ok) {
       const user = await res.json();
       updateAuthUI(user);
@@ -126,8 +138,78 @@ async function fetchUserProfile(token) {
       updateAuthUI(null);
     }
   } catch {
-    updateAuthUI(null);
+    updateAuthUI(null, { keepTokenOnNetworkError: true });
   }
+}
+
+async function initializeExtensionState() {
+  if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
+    const cfg = await new Promise((resolve) =>
+      chrome.storage.sync.get(['gatewayBase', 'backendBase', 'webUrl'], resolve)
+    );
+    const savedGateway = cfg?.gatewayBase || cfg?.backendBase;
+    if (savedGateway) GATEWAY_BASE = normalizeBaseUrl(savedGateway, DEFAULT_GATEWAY_BASE);
+    if (cfg?.webUrl) WEB_URL = normalizeBaseUrl(cfg.webUrl, DEFAULT_WEB_URL);
+  }
+
+  if (gatewayUrlInput) gatewayUrlInput.value = GATEWAY_BASE;
+  if (webUrlInput) webUrlInput.value = WEB_URL;
+
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    const localCfg = await new Promise((resolve) =>
+      chrome.storage.local.get(['clerkSessionToken'], resolve)
+    );
+    if (localCfg?.clerkSessionToken) {
+      currentAuthToken = localCfg.clerkSessionToken;
+      await fetchUserProfile(currentAuthToken);
+    }
+  }
+
+  await checkBackendHealth();
+}
+
+if (settingsToggleBtn && settingsPanel) {
+  settingsToggleBtn.addEventListener('click', () => {
+    settingsPanel.classList.toggle('hidden');
+    if (settingsFeedback) settingsFeedback.innerText = '';
+  });
+}
+
+if (saveSettingsBtn) {
+  saveSettingsBtn.addEventListener('click', async () => {
+    const nextGateway = normalizeBaseUrl(gatewayUrlInput?.value, DEFAULT_GATEWAY_BASE);
+    const nextWeb = normalizeBaseUrl(webUrlInput?.value, DEFAULT_WEB_URL);
+
+    // Request runtime HTTPS host permission when pointing at a non-localhost production gateway
+    if (
+      typeof chrome !== 'undefined' &&
+      chrome.permissions?.request &&
+      nextGateway.startsWith('https://')
+    ) {
+      try {
+        await new Promise((resolve) =>
+          chrome.permissions.request({ origins: [`${nextGateway}/*`] }, resolve)
+        );
+      } catch {
+        // User may decline or browser already granted permission
+      }
+    }
+
+    GATEWAY_BASE = nextGateway;
+    WEB_URL = nextWeb;
+
+    if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
+      await new Promise((resolve) =>
+        chrome.storage.sync.set({ gatewayBase: GATEWAY_BASE, webUrl: WEB_URL }, resolve)
+      );
+    }
+
+    if (gatewayUrlInput) gatewayUrlInput.value = GATEWAY_BASE;
+    if (webUrlInput) webUrlInput.value = WEB_URL;
+    if (settingsFeedback) settingsFeedback.innerText = 'Saved';
+    await checkBackendHealth();
+    if (currentAuthToken) await fetchUserProfile(currentAuthToken);
+  });
 }
 
 if (signinBtn) {
@@ -145,109 +227,47 @@ if (signoutBtn) {
       chrome.storage.local.remove('clerkSessionToken');
     }
     updateAuthUI(null);
-    setAnalysisSummary('Signed Out', 'Sign in via ZeroPhish Combat Centre to access personalized defense feeds.', '');
+    setAnalysisSummary('Signed Out', 'Sign in via ZeroPhish Combat Centre to authenticate gateway scans.', '');
   });
 }
 
-/**
- * Updates the SVG circular threat gauge
- */
 function updateGauge(score) {
   const value = Math.max(0, Math.min(100, score || 0));
   const offset = GAUGE_MAX_OFFSET - (value / 100) * GAUGE_MAX_OFFSET;
-  if (gaugeProgress) {
-    gaugeProgress.style.strokeDashoffset = offset;
-  }
-  if (threatScoreEl) {
-    threatScoreEl.innerText = Math.round(value);
-  }
+  if (gaugeProgress) gaugeProgress.style.strokeDashoffset = offset;
+  if (threatScoreEl) threatScoreEl.innerText = Math.round(value);
 }
 
-/**
- * Canonical verdict vocabulary.
- *
- * The server emits SAFE | SUSPICIOUS | CRITICAL | UNKNOWN. The local Tier 1
- * heuristic emits its own advisory vocabulary (safe | spam | phishing) which is
- * NOT server-authoritative. Both are mapped explicitly here.
- *
- * Trust-boundary rule: an unrecognised, missing, or not-yet-evaluated verdict
- * must NEVER fall through to a benign SAFE render.
- */
-const VERDICT_ALIASES = {
-  SAFE: 'SAFE',
-  SPAM: 'SUSPICIOUS',       // local advisory category
-  PHISHING: 'CRITICAL',     // local advisory category
-  SUSPICIOUS: 'SUSPICIOUS',
-  CRITICAL: 'CRITICAL',
-  UNKNOWN: 'UNKNOWN',
-  ERROR: 'ERROR',
-  OFFLINE: 'OFFLINE',
-  PENDING: 'PENDING',       // not yet evaluated
-};
-
-/**
- * Updates the verdict badge styling and label
- */
 function setVerdict(verdict, score) {
-  const raw = String(verdict ?? '').trim().toUpperCase();
-  const v = VERDICT_ALIASES[raw] || 'UNKNOWN';
   if (!statusPill) return;
-
+  const resolved = resolveVerdictState(verdict, score);
   statusPill.classList.remove('safe', 'suspicious', 'critical', 'offline', 'pending');
+  statusPill.classList.add(resolved.cssClass);
+  if (verdictText) verdictText.innerText = resolved.label;
+  if (verdictRange) verdictRange.innerText = resolved.range;
+  if (verdictIcon) verdictIcon.innerText = resolved.icon;
+}
 
-  if (v === 'CRITICAL' || score >= 70) {
-    statusPill.classList.add('critical');
-    if (verdictText) verdictText.innerText = 'CRITICAL';
-    if (verdictRange) verdictRange.innerText = '70-100';
-    if (verdictIcon) verdictIcon.innerText = '✕';
-  } else if (v === 'SUSPICIOUS' || score >= 30) {
-    statusPill.classList.add('suspicious');
-    if (verdictText) verdictText.innerText = 'SUSPICIOUS';
-    if (verdictRange) verdictRange.innerText = '30-69';
-    if (verdictIcon) verdictIcon.innerText = '!';
-  } else if (v === 'OFFLINE' || v === 'ERROR') {
-    statusPill.classList.add('critical');
-    if (verdictText) verdictText.innerText = v;
-    if (verdictRange) verdictRange.innerText = 'ERROR';
-    if (verdictIcon) verdictIcon.innerText = '⚠';
-  } else if (v === 'UNKNOWN') {
-    statusPill.classList.add('suspicious');
-    if (verdictText) verdictText.innerText = 'UNKNOWN';
-    if (verdictRange) verdictRange.innerText = 'UNRESOLVED';
-    if (verdictIcon) verdictIcon.innerText = '?';
-  } else if (v === 'PENDING') {
-    statusPill.classList.add('pending');
-    if (verdictText) verdictText.innerText = 'NOT SCANNED';
-    if (verdictRange) verdictRange.innerText = 'PENDING';
-    if (verdictIcon) verdictIcon.innerText = '·';
-  } else if (v === 'SAFE') {
-    statusPill.classList.add('safe');
-    if (verdictText) verdictText.innerText = 'SAFE';
-    if (verdictRange) verdictRange.innerText = '0-29';
-    if (verdictIcon) verdictIcon.innerText = '✓';
-  } else {
-    // Defensive: an unmapped verdict is never rendered as benign.
-    statusPill.classList.add('suspicious');
-    if (verdictText) verdictText.innerText = 'UNKNOWN';
-    if (verdictRange) verdictRange.innerText = 'UNRESOLVED';
-    if (verdictIcon) verdictIcon.innerText = '?';
+function emitTabVerdict(tabId, verdict) {
+  if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+  if (typeof tabId !== 'number') return;
+  try {
+    chrome.runtime.sendMessage({
+      action: 'THREAT_VERDICT',
+      tabId,
+      verdict: String(verdict || 'UNKNOWN').toUpperCase(),
+    });
+  } catch {
+    // ignore runtime messaging error if background worker is sleeping
   }
 }
 
-
-
-/**
- * Updates the 3 multi-line analysis text fields
- */
 function setAnalysisSummary(l1, l2, l3) {
   if (summaryLine1) summaryLine1.innerText = l1 || '';
   if (summaryLine2) summaryLine2.innerText = l2 || '';
   if (summaryLine3) summaryLine3.innerText = l3 || '';
 }
 
-/**
- * Updates T1/T2/T3 pipeline status badges and progress bars
- */
 function updatePipeline(tier, status, progress) {
   if (tier === 1) {
     if (t1Progress) t1Progress.style.width = `${progress}%`;
@@ -261,10 +281,8 @@ function updatePipeline(tier, status, progress) {
   }
 }
 
-/**
- * Toggles scanning visual state and button disabling
- */
 function setScanningState(active) {
+  scanInProgress = active;
   if (scanIndicator) {
     if (active) scanIndicator.classList.remove('hidden');
     else scanIndicator.classList.add('hidden');
@@ -277,9 +295,6 @@ function setScanningState(active) {
   }
 }
 
-/**
- * Displays list of detected forensic evidence items
- */
 function renderEvidence(evidenceList) {
   if (!reasonsList || !reasonsContainer) return;
   reasonsList.innerHTML = '';
@@ -295,9 +310,6 @@ function renderEvidence(evidenceList) {
   reasonsContainer.classList.remove('hidden');
 }
 
-/**
- * Resets the UI to ready/standby state
- */
 function resetUI() {
   updateGauge(0);
   setVerdict('PENDING', 0);
@@ -313,14 +325,6 @@ function resetUI() {
   setScanningState(false);
 }
 
-function safeUuid() {
-  try {
-    return crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  } catch {
-    return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  }
-}
-
 function toErrorMessage(err, fallback = 'Unknown error.') {
   if (typeof err === 'string' && err.trim()) return err.trim();
   const msg = err?.message;
@@ -328,27 +332,38 @@ function toErrorMessage(err, fallback = 'Unknown error.') {
   return fallback;
 }
 
-/**
- * Checks if the backend gateway is reachable
- */
 async function checkBackendHealth() {
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2500);
-    const res = await fetch(getEndpoints().health, {
-      method: 'GET',
-      signal: controller.signal,
+    const res = await fetchWithTimeout(
+      getEndpoints().health,
+      { method: 'GET', headers: buildAuthHeaders(currentAuthToken) },
+      3000
+    );
+    if (!res.ok) {
+      updateFooterTelemetry({
+        statusText: `Gateway: HTTP ${res.status}`,
+        envText: 'Env: Unknown',
+        syncText: `Checked: ${new Date().toLocaleTimeString()}`,
+      });
+      return false;
+    }
+    const body = await res.json().catch(() => ({}));
+    updateFooterTelemetry({
+      statusText: `Gateway: ${String(body?.status || 'healthy').toUpperCase()}`,
+      envText: `Env: ${String(body?.environment || 'unknown')}`,
+      syncText: `Last Sync: ${new Date().toLocaleTimeString()}`,
     });
-    clearTimeout(timeoutId);
-    return res.ok;
+    return true;
   } catch {
+    updateFooterTelemetry({
+      statusText: 'Gateway: Offline',
+      envText: `Host: ${new URL(GATEWAY_BASE).host}`,
+      syncText: `Checked: ${new Date().toLocaleTimeString()}`,
+    });
     return false;
   }
 }
 
-/**
- * Extracts email content from active tab or falls back to active web page URL context
- */
 async function extractActiveTabContext() {
   if (typeof chrome === 'undefined' || !chrome.tabs) {
     throw new Error('Chrome extension APIs unavailable in current context.');
@@ -361,18 +376,14 @@ async function extractActiveTabContext() {
   if (!tab?.id) {
     throw new Error('No active browser tab found.');
   }
+  lastScannedTabId = tab.id;
 
-  // Check if Gmail is active
-  let isGmail = false;
-  if (tab.url) {
-    try {
-      const parsedTabUrl = new URL(tab.url);
-      isGmail = parsedTabUrl.hostname === 'mail.google.com';
-    } catch {
-      isGmail = false;
-    }
+  const urlCheck = isScannableTabUrl(tab.url);
+  if (!urlCheck.allowed) {
+    throw new Error(urlCheck.reason);
   }
 
+  const isGmail = urlCheck.url.hostname === 'mail.google.com';
   if (isGmail) {
     try {
       const response = await new Promise((resolve, reject) => {
@@ -387,8 +398,7 @@ async function extractActiveTabContext() {
       if (response && response.body) {
         return response;
       }
-    } catch (e) {
-      // Content script injection fallback
+    } catch {
       try {
         await new Promise((resolve, reject) => {
           chrome.scripting.executeScript(
@@ -409,20 +419,12 @@ async function extractActiveTabContext() {
           return retryRes;
         }
       } catch {
-        // Fall through to tab metadata
+        // Fall through to safe web page fallback context
       }
     }
   }
 
-  // Fallback for general web pages or non-email tabs
-  return {
-    sender: 'web-session@' + (new URL(tab.url || 'http://localhost').hostname || 'unknown.local'),
-    senderEmail: 'web-session@' + (new URL(tab.url || 'http://localhost').hostname || 'unknown.local'),
-    senderName: tab.title || 'Web Page Session',
-    subject: tab.title || 'Web Security Scan',
-    body: `Page Title: ${tab.title || ''}\nURL: ${tab.url || ''}`,
-    links: tab.url ? [tab.url] : [],
-  };
+  return buildWebFallbackContext(tab);
 }
 
 function clearPoll() {
@@ -432,11 +434,9 @@ function clearPoll() {
   }
 }
 
-// -----------------------------------------------------------------------------
-// INITIALIZE COMPLETE SCAN EVENT HANDLER
-// -----------------------------------------------------------------------------
 if (scanButton) {
   scanButton.addEventListener('click', async () => {
+    if (scanInProgress) return;
     clearPoll();
     activeRunId += 1;
     const runId = activeRunId;
@@ -448,7 +448,6 @@ if (scanButton) {
       setAnalysisSummary('Verifying Gateway...', 'Checking ZeroPhish API connection...', '');
       updatePipeline(1, 'Connecting...', 10);
 
-      // Preflight Health Verification
       const isHealthy = await checkBackendHealth();
       if (!isHealthy) {
         setScanningState(false);
@@ -458,8 +457,8 @@ if (scanButton) {
         updatePipeline(3, 'Offline', 0);
         setAnalysisSummary(
           'ZeroPhish Gateway Offline',
-          'Could not reach API Gateway at ' + GATEWAY_BASE,
-          'Ensure the backend is running via "python gateway.py"'
+          `Could not reach API Gateway at ${GATEWAY_BASE}`,
+          'Verify gateway status or update the Gateway URL in Settings.'
         );
         return;
       }
@@ -470,14 +469,10 @@ if (scanButton) {
       const emailData = await extractActiveTabContext();
       if (runId !== activeRunId) return;
 
-      // ── TIER 1: Local Heuristic Analysis ──────────────────────────────────
       const heur = analyzeTier1(emailData);
       const t1Score = Math.max(0, Math.min(100, Math.round(heur?.t1_score || 0)));
 
       updateGauge(t1Score);
-      // Local Tier 1 is advisory. It is mapped through the canonical verdict
-      // vocabulary so its category (safe|spam|phishing) never falls through to
-      // a benign render. The server verdict replaces this once Tier 2 returns.
       setVerdict(heur?.t1_category, t1Score);
       updatePipeline(1, 'Complete', 100);
       setAnalysisSummary(
@@ -492,7 +487,6 @@ if (scanButton) {
         ? emailData.links.map((l) => (typeof l === 'string' ? l : l.href))
         : [];
 
-      // ── TIER 2: Gateway ML & Threat Analysis ─────────────────────────────
       updatePipeline(2, 'Analyzing ML...', 30);
 
       const gatewayPayload = {
@@ -505,19 +499,18 @@ if (scanButton) {
         timestamp: new Date().toISOString(),
       };
 
-      const headers = { 'Content-Type': 'application/json' };
-      if (currentAuthToken) {
-        headers['Authorization'] = `Bearer ${currentAuthToken}`;
-      }
-
-      const gResponse = await fetch(getEndpoints().scan, {
+      const gResponse = await fetchWithTimeout(getEndpoints().scan, {
         method: 'POST',
-        headers,
+        headers: buildAuthHeaders(currentAuthToken, { 'Content-Type': 'application/json' }),
         body: JSON.stringify(gatewayPayload),
       });
 
+      if (gResponse.status === 401 || gResponse.status === 403) {
+        throw new Error(`Authentication required (${gResponse.status}). Please sign in via ZeroPhish Combat Centre.`);
+      }
       if (!gResponse.ok) {
-        throw new Error(`Gateway returned HTTP ${gResponse.status}`);
+        const errBody = await gResponse.json().catch(() => null);
+        throw new Error(errBody?.detail || `Gateway returned HTTP ${gResponse.status}`);
       }
 
       const gData = await gResponse.json();
@@ -528,13 +521,13 @@ if (scanButton) {
 
       updateGauge(partialScore);
       setVerdict(gData.verdict, partialScore);
+      emitTabVerdict(lastScannedTabId, gData.verdict);
       updatePipeline(2, 'Complete', 100);
 
-      // ── TIER 3: Semantic AI Polling ──────────────────────────────────────
       updatePipeline(3, 'Analyzing...', 25);
       setAnalysisSummary(
         'Tier 2: ML & Metadata Complete.',
-        'Analyzing semantic patterns with Gemini AI...',
+        'Analyzing semantic patterns with Tier 3 AI...',
         `Domain analysis: ${gData.tier2?.domain_analysis?.status || 'OK'}`
       );
 
@@ -547,9 +540,21 @@ if (scanButton) {
         }
 
         try {
-          const sRes = await fetch(getEndpoints().status(gScanId));
+          const sRes = await fetchWithTimeout(
+            getEndpoints().status(gScanId),
+            { headers: buildAuthHeaders(currentAuthToken) },
+            4000
+          );
+
+          if (sRes.status === 401 || sRes.status === 403) {
+            clearPoll();
+            setScanningState(false);
+            setVerdict('ERROR', 0);
+            setAnalysisSummary('Session Expired', `Gateway returned HTTP ${sRes.status}.`, 'Please sign in again.');
+            return;
+          }
+
           if (!sRes.ok) {
-            // If polling status is not found, fallback to partial result
             if (pollCount >= 5) {
               clearPoll();
               finishScanWithResult(gData);
@@ -561,7 +566,11 @@ if (scanButton) {
 
           if (status.complete) {
             clearPoll();
-            const rRes = await fetch(getEndpoints().result(gScanId));
+            const rRes = await fetchWithTimeout(
+              getEndpoints().result(gScanId),
+              { headers: buildAuthHeaders(currentAuthToken) },
+              4000
+            );
             const result = rRes.ok ? await rRes.json() : gData;
             finishScanWithResult(result);
           } else if (pollCount >= MAX_POLLS) {
@@ -586,7 +595,7 @@ if (scanButton) {
       if (runId !== activeRunId) return;
       setScanningState(false);
       setVerdict('ERROR', 0);
-      setAnalysisSummary('Scan Failed', 'System encountered an error.', toErrorMessage(err));
+      setAnalysisSummary('Scan Failed', 'Could not complete security scan.', toErrorMessage(err));
       updatePipeline(1, 'Error', 0);
       updatePipeline(2, 'Error', 0);
       updatePipeline(3, 'Error', 0);
@@ -597,17 +606,15 @@ if (scanButton) {
 function finishScanWithResult(result) {
   const isComplete = result.complete === true;
   const hasFinal = typeof result.final_score === 'number';
-  // A partial score is NOT an overall score: never present one as the other.
   const finalScore = Math.round(hasFinal ? result.final_score : (result.partial_score ?? 0));
 
   updateGauge(finalScore);
   setVerdict(result.verdict, finalScore);
+  emitTabVerdict(lastScannedTabId, result.verdict);
 
   updatePipeline(1, 'Complete', 100);
   updatePipeline(2, 'Complete', 100);
 
-  // Tier 3 state: an incomplete or unrecognised state must never be collapsed
-  // into a benign label ("Standby") that reads as "finished and fine".
   if (result.tier3_status === 'complete' && result.tier3) {
     updatePipeline(3, 'Complete', 100);
   } else if (result.tier3_status === 'failed') {
@@ -620,7 +627,6 @@ function finishScanWithResult(result) {
     updatePipeline(3, 'Incomplete', 100);
   }
 
-  // Server-authoritative signal that visual verification is still required.
   const visionStatus = String(result.vision?.status || '').toUpperCase();
   const requiresVisual =
     result.requires_visual_check === true ||
@@ -650,11 +656,9 @@ function finishScanWithResult(result) {
   renderEvidence(result.combined_evidence || result.tier1?.evidence || []);
 }
 
-// -----------------------------------------------------------------------------
-// QUICK VISUAL CHECK EVENT HANDLER
-// -----------------------------------------------------------------------------
 if (visualCheckBtn) {
   visualCheckBtn.addEventListener('click', async () => {
+    if (scanInProgress) return;
     try {
       setAnalysisSummary('Visual Security Check', 'Capturing current viewport screenshot...', '');
       visualCheckBtn.innerHTML = 'ANALYZING...';
@@ -665,8 +669,9 @@ if (visualCheckBtn) {
       );
       const [tab] = tabs || [];
       if (!tab?.id) throw new Error('No active browser tab found.');
+      const urlCheck = isScannableTabUrl(tab.url);
+      if (!urlCheck.allowed) throw new Error(urlCheck.reason);
 
-      // Capture screenshot
       const screenshotUrl = await new Promise((resolve, reject) => {
         chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 30 }, (dataUrl) => {
           if (chrome.runtime.lastError) {
@@ -683,25 +688,20 @@ if (visualCheckBtn) {
         title: tab.title || '',
       };
 
-      const headers = { 'Content-Type': 'application/json' };
-      if (currentAuthToken) {
-        headers['Authorization'] = `Bearer ${currentAuthToken}`;
-      }
-
-      const res = await fetch(getEndpoints().vision, {
+      const res = await fetchWithTimeout(getEndpoints().vision, {
         method: 'POST',
-        headers,
+        headers: buildAuthHeaders(currentAuthToken, { 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
-      });
+      }, 12000);
 
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(`Authentication required (${res.status}). Sign in via ZeroPhish Combat Centre.`);
+      }
       if (!res.ok) throw new Error(`Vision backend returned HTTP ${res.status}`);
       const data = await res.json();
 
       const visionStatus = String(data?.status || '').toUpperCase();
       const visualScore = typeof data?.visual_score === 'number' ? data.visual_score : null;
-
-      // A Vision result that did not complete successfully carries no visual
-      // verdict. It must NEVER be rendered as a pass.
       const visionCompleted =
         (visionStatus === 'SUCCESS' || visionStatus === 'HEURISTIC_FALLBACK') && visualScore !== null;
 
@@ -724,14 +724,16 @@ if (visualCheckBtn) {
 
         if (data.is_phishing) {
           setVerdict('CRITICAL', score);
+          emitTabVerdict(tab.id, 'CRITICAL');
           setAnalysisSummary(
-            '🚨 SPOOFED PORTAL DETECTED!',
+            'SPOOFED PORTAL DETECTED!',
             `Brand spoofed: ${data.matched_brand || 'Unknown Target'}`,
             data.reasoning || 'Visual portal layout matches high-risk phishing signatures.'
           );
           updatePipeline(3, 'Intercepted', 100);
         } else {
           setVerdict('SAFE', score);
+          emitTabVerdict(tab.id, 'SAFE');
           setAnalysisSummary(
             'Visual Checks Passed.',
             'Page visual layout matches authentic domain structure.',
@@ -749,5 +751,5 @@ if (visualCheckBtn) {
   });
 }
 
-// Initial UI Setup
 resetUI();
+void initializeExtensionState();

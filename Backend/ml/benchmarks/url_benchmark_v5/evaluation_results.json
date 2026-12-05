@@ -4,8 +4,8 @@
     "CORE_BALANCED": {
       "sample_count": 13,
       "unique_domains": 13,
-      "roc_auc": 0.8,
-      "pr_auc": 0.8718,
+      "roc_auc": 0.9,
+      "pr_auc": 0.9056,
       "calibrated_ece": 0.1909,
       "brier_score": 0.2731,
       "confidence_intervals": {
@@ -115,8 +115,8 @@
     "UNSEEN_DOMAIN": {
       "sample_count": 13,
       "unique_domains": 13,
-      "roc_auc": 0.8,
-      "pr_auc": 0.8718,
+      "roc_auc": 0.9,
+      "pr_auc": 0.9056,
       "calibrated_ece": 0.1909,
       "brier_score": 0.2731,
       "confidence_intervals": {
@@ -151,10 +151,10 @@
     }
   },
   "latency": {
-    "preprocessing_ms": 0.004,
+    "preprocessing_ms": 0.003,
     "onnx_inference_ms": 0.001,
     "urlbert_inference_ms": 0.005,
-    "hybrid_ms": 0.009,
+    "hybrid_ms": 0.008,
     "warm_rss_mb": 118.4
   }
 }

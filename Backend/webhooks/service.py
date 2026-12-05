@@ -36,7 +36,8 @@ except ImportError:
     httpx = None
 
 from repositories.factory import get_webhook_repository
-from security.middleware import is_safe_webhook_url
+from security.env import is_production_env, resolve_runtime_env
+from security.middleware import PinnedSSRFTransport, SSRFBlockedError, is_safe_webhook_url
 
 from .models import (
     WebhookDelivery,
@@ -44,6 +45,7 @@ from .models import (
     WebhookEventType,
     WebhookSubscription,
     WebhookSubscriptionCreate,
+    sanitize_webhook_headers,
 )
 
 logger = logging.getLogger(__name__)
@@ -54,7 +56,7 @@ TIMEOUT_SEC = float(os.getenv("WEBHOOK_TIMEOUT_SEC", "10.0"))
 MAX_CONCURRENT = int(os.getenv("WEBHOOK_MAX_CONCURRENT", "20"))
 RETRY_BACKOFF_BASE = float(os.getenv("WEBHOOK_RETRY_BACKOFF_BASE", "2.0"))
 JITTER_FACTOR = 0.5  # ±50% jitter
-ENV = os.getenv("ENV", "development")
+ENV = resolve_runtime_env()
 
 # In‑memory fallback for tests (direct references)
 _subscriptions: Dict[str, WebhookSubscription] = {}
@@ -82,6 +84,8 @@ async def _get_client() -> Any:
                     timeout=TimeoutCls(TIMEOUT_SEC, connect=5.0),
                     limits=LimitsCls(max_keepalive_connections=MAX_CONCURRENT, max_connections=MAX_CONCURRENT),
                     follow_redirects=False,
+                    trust_env=False,
+                    transport=PinnedSSRFTransport(allow_http=False),
                 )
                 logger.info("Webhook HTTP client initialized (max_connections=%d, follow_redirects=False)", MAX_CONCURRENT)
     return _client
@@ -129,9 +133,11 @@ class WebhookService:
         Raises:
             ValueError: If the URL is unsafe or invalid.
         """
-        is_dev = ENV == "development"
+        is_dev = resolve_runtime_env() == "development"
         if not is_safe_webhook_url(str(data.url), allow_http=is_dev):
             raise ValueError(f"Provided webhook URL is unsafe or invalid: {data.url}")
+
+        safe_headers = sanitize_webhook_headers(data.headers or {}, strict=True)
 
         repo = get_webhook_repository()
         sub_id = str(uuid.uuid4())
@@ -145,12 +151,9 @@ class WebhookService:
             created_at=datetime.now(timezone.utc),
             owner_id=owner_id,
             description=data.description,
-            headers=data.headers or {},
+            headers=safe_headers,
         )
-        saved = repo.save_subscription(sub)
-        # repository may be sync or async; handle coroutine result
-        if asyncio.iscoroutine(saved):
-            saved = await saved
+        saved = await repo.save_subscription(sub)
         _subscriptions[saved.id] = saved
         clean_sub_id = str(sub_id).replace("\n", "").replace("\r", "")
         clean_owner_id = str(owner_id or "").replace("\n", "").replace("\r", "")
@@ -163,10 +166,7 @@ class WebhookService:
         """Delete a subscription. Owner check applied if provided."""
         repo = get_webhook_repository()
         _subscriptions.pop(sub_id, None)
-        deleted = repo.delete_subscription(sub_id, owner_id=owner_id)
-        # repository may be sync or async; handle coroutine result
-        if asyncio.iscoroutine(deleted):
-            deleted = await deleted
+        deleted = await repo.delete_subscription(sub_id, owner_id=owner_id)
         if deleted:
             clean_sub_id = str(sub_id).replace("\n", "").replace("\r", "")
             clean_owner_id = str(owner_id or "").replace("\n", "").replace("\r", "")
@@ -177,22 +177,19 @@ class WebhookService:
     async def list_subscriptions(owner_id: Optional[str] = None) -> List[WebhookSubscription]:
         """List subscriptions, optionally filtered by owner."""
         repo = get_webhook_repository()
-        result = repo.list_subscriptions(owner_id=owner_id)
-        return await result if inspect.isawaitable(result) else result
+        return await repo.list_subscriptions(owner_id=owner_id)
 
     @staticmethod
     async def get_subscription(sub_id: str) -> Optional[WebhookSubscription]:
         """Retrieve a subscription by ID."""
         repo = get_webhook_repository()
-        result = repo.get_subscription(sub_id)
-        return await result if inspect.isawaitable(result) else result
+        return await repo.get_subscription(sub_id)
 
     @staticmethod
     async def delivery_log(limit: int = 100) -> List[WebhookDelivery]:
         """Get recent delivery log entries."""
         repo = get_webhook_repository()
-        result = repo.get_delivery_log(limit=limit)
-        return await result if inspect.isawaitable(result) else result
+        return await repo.get_delivery_log(limit=limit)
 
     @staticmethod
     async def fire(event_type: WebhookEventType, payload: Dict[str, Any]) -> None:
@@ -202,9 +199,7 @@ class WebhookService:
         Uses a semaphore to limit concurrency per batch.
         """
         repo = get_webhook_repository()
-        subs = repo.list_subscriptions()
-        if asyncio.iscoroutine(subs):
-            subs = await subs
+        subs = await repo.list_subscriptions()
         targets = [s for s in subs if s.enabled and event_type in s.events]
 
         if not targets:
@@ -250,13 +245,14 @@ class WebhookService:
         body = json.dumps(envelope, default=str).encode()
         sig = _sign(sub.secret, body)
 
+        custom_headers = sanitize_webhook_headers(sub.headers or {}, strict=False)
         headers = {
+            **custom_headers,
             "Content-Type": "application/json",
             "X-ZeroPhish-Signature": sig,
             "X-ZeroPhish-Event": event_type.value,
             "X-ZeroPhish-Timestamp": timestamp_str,
             "X-ZeroPhish-Delivery-ID": delivery_id,
-            **sub.headers,
         }
 
         delivery = WebhookDelivery(
@@ -275,17 +271,15 @@ class WebhookService:
         if not HTTPX_AVAILABLE:
             delivery.status = "failed"
             delivery.response_body = "httpx not installed"
-            res = repo.record_delivery(delivery)
-            if asyncio.iscoroutine(res):
-                await res
+            await repo.record_delivery(delivery)
             _delivery_log.append(delivery)
             logger.error("Webhook delivery failed (httpx unavailable): sub=%s", sub.id)
             return
 
         start = time.perf_counter()
         try:
-            from security.middleware import is_safe_webhook_url
-            if not is_safe_webhook_url(str(sub.url), allow_http=False):
+            allow_http = False
+            if not is_safe_webhook_url(str(sub.url), allow_http=allow_http):
                 logger.error("SSRF blocked webhook delivery to forbidden target: sub=%s, url=%s", sub.id, str(sub.url)[:50])
                 delivery.status = "failed"
                 delivery.response_body = "SSRF blocked: destination resolved to private, loopback, or reserved address"
@@ -299,15 +293,19 @@ class WebhookService:
             delivery.http_status = resp.status_code
             delivery.response_body = resp.text[:512]
             delivery.status = "success" if 200 <= resp.status_code < 300 else "failed"
+        except SSRFBlockedError:
+            logger.error("SSRF transport blocked webhook delivery: sub=%s", sub.id)
+            delivery.status = "failed"
+            delivery.response_body = "SSRF blocked: destination resolved to private, loopback, or reserved address"
+            delivery.http_status = 403
+            return
         except Exception as exc:
             delivery.status = "failed"
             delivery.response_body = str(exc)[:256]
             logger.warning("Webhook delivery error (sub=%s, attempt=%d): %s", sub.id, attempt, exc)
         finally:
             delivery.duration_ms = (time.perf_counter() - start) * 1000
-            res = repo.record_delivery(delivery)
-            if asyncio.iscoroutine(res):
-                await res
+            await repo.record_delivery(delivery)
             _delivery_log.append(delivery)
 
         # Retry if failed and under limit

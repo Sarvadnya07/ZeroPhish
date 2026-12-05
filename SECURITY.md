@@ -82,23 +82,13 @@ ZeroPhish enforces continuous dependency audits via:
 - **Python**: `pip-audit` runs on `requirements.txt` in CI.
 - **Frontend**: `pnpm audit --audit-level=high` runs on every build.
 
-### Accepted Upstream Exceptions
+### Dependency Vulnerability Status
 
-The following vulnerabilities are accepted with documented compensating controls:
+No unpatched high/critical frontend advisories or known Python requirement vulnerabilities are currently accepted as standing exceptions:
 
-- **HuggingFace Transformers (`transformers==4.57.6`)**:
-  - **Advisories**: `PYSEC-2025-217`, `PYSEC-2026-2288`, `PYSEC-2026-2289`, `PYSEC-2026-2290` (affecting remote code execution during untrusted model deserialisation via PyTorch pickle or CLI utilities).
-  - **Compensating Controls**: ZeroPhish restricts model loading strictly to a pinned, hardcoded model repository (`cybersectony/phishing-email-detection-distilbert_v2.1`) using `AutoTokenizer` and `AutoModelForSequenceClassification`. Untrusted user model weights are never loaded; user inputs (email bodies) are truncated and passed purely as tokenized text arrays to forward inference (`torch.no_grad()`). Model upgrading to 5.x will occur once upstream DistilBERT checkpoints release native 5.x `safetensors` targets.
-
-- **PyTorch (`torch==2.5.1+cu118`)**:
-  - Advisories related to pickle deserialization are mitigated by the same controls (only trusted models loaded).
-
-- **braces (`braces@3.0.3`, high — `GHSA-vfj7-8cjw-p6xm`)**:
-  - **Advisory**: stack-exhaustion denial of service through deeply nested glob patterns.
-  - **Status**: UPSTREAM-BLOCKED. The advisory lists `>=3.0.4` as the patched range, but no `braces@3.0.4` (or later 3.x) release exists on the npm registry (`dist-tags.latest` is `3.0.3`), so the fix cannot be installed without an arbitrary package substitution.
-  - **Dependency paths**: `tailwindcss`/`tailwindcss-animate` → `chokidar`/`micromatch` → `braces`, and `@next/eslint-plugin-next` → `fast-glob` → `micromatch` → `braces`.
-  - **Reachability**: build/lint tooling only (Tailwind CSS compilation at `pnpm build` and ESLint glob expansion). `braces` is never loaded by the Next.js production server, the FastAPI backend, or the browser bundle.
-  - **Compensating controls**: the CI audit gate and `scripts/security-gate.ps1` allow-list exactly this one advisory ID (`GHSA-vfj7-8cjw-p6xm`); every other high/critical advisory still fails the gate. The advisory will be re-evaluated as soon as upstream publishes a patched 3.x release.
+- **Python (`Backend/requirements.txt`)**: Upgraded to `transformers==5.10.4`, `torch==2.13.0`, `pillow==13.0.0`, `dnspython==2.9.2`, and `google-genai==3.7.0`. `pip-audit -r Backend/requirements.txt` reports **0 known vulnerabilities** (`$PipAuditAllowed = @()`).
+- **Frontend (`Frontend/package.json` / `pnpm-lock.yaml`)**: Upgraded to `next@16.5.0`, `eslint-config-next@16.5.0`, `zod@4.6.7`, `vite@8.4.1`, and `cross-spawn@7.1.2` (`braces@3.0.3` / `GHSA-vfj7-8cjw-p6xm` is no longer present in the dependency tree). `pnpm audit --audit-level=high` reports **0 high or critical advisories** (`allowed = new Set([])`).
+- **Compensating Defense-in-Depth**: Tier 2 ML inference still loads only pinned repository artifacts under `torch.no_grad()` without deserializing user-supplied checkpoints.
 
 ---
 

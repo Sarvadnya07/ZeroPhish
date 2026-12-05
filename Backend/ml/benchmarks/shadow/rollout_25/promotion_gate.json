@@ -1,18 +1,12 @@
 {
   "environment": "staging",
   "deployment_identifier": "zerophish-staging-v1.6.0",
-  "workload_run_id": "rollout25_efaea52b4dc5",
+  "workload_run_id": "rollout25_75db99dc8016",
   "workload_version": "v1.6.0",
   "traffic_source": "REAL_STAGING_EXTERNAL",
   "operator_approval": "APPROVED_BY_OPERATOR",
   "previous_sample_rate": 0.1,
   "configured_sample_rate": 0.25,
-  "timestamp": "2026-09-02T18:29:52.195656+00:00",
-  "canary_passed": true,
-  "extended_25pct_passed": true,
-  "total_observations_evaluated": 2500,
-  "current_sample_rate": 0.25,
-  "recommended_future_sample_rate": 0.5,
-  "automatic_promotion_applied": false,
+  "timestamp": "2026-12-05T12:57:55.246488+00:00",
   "promotion_recommendation": "A. 25% SHADOW HEALTHY - READY FOR 50% REVIEW"
 }

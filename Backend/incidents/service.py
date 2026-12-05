@@ -30,22 +30,6 @@ logger = logging.getLogger(__name__)
 _IN_MEMORY_STORE: Dict[str, Incident] = {}
 _store = _IN_MEMORY_STORE
 
-def _maybe_await(res):
-    import inspect
-    import asyncio
-    if inspect.isawaitable(res):
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-        if loop and loop.is_running():
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                return pool.submit(lambda: asyncio.run(res)).result()
-        else:
-            return asyncio.run(res)
-    return res
-
 
 # ---------- Constants ----------
 SEVERITY_SCORE_THRESHOLDS = [
@@ -84,7 +68,7 @@ class IncidentService:
             return None
 
     @staticmethod
-    def create(data: IncidentCreate, reporter_id: Optional[str] = None) -> Incident:
+    async def create(data: IncidentCreate, reporter_id: Optional[str] = None) -> Incident:
         """
         Create a new incident from the provided data.
 
@@ -122,7 +106,7 @@ class IncidentService:
 
         _IN_MEMORY_STORE[incident_id] = incident
         if repo:
-            saved = _maybe_await(repo.save(incident))
+            saved = await repo.save(incident)
         else:
             saved = incident
 
@@ -133,7 +117,7 @@ class IncidentService:
         return saved
 
     @staticmethod
-    def get(incident_id: str) -> Optional[Incident]:
+    async def get(incident_id: str) -> Optional[Incident]:
         """Retrieve a single incident by ID."""
         if not incident_id:
             return None
@@ -142,13 +126,13 @@ class IncidentService:
         if not inc:
             repo = IncidentService._get_repository()
             if repo:
-                inc = _maybe_await(repo.get_by_id(incident_id))
+                inc = await repo.get_by_id(incident_id)
                 if inc:
                     _IN_MEMORY_STORE[incident_id] = inc
         return inc
 
     @staticmethod
-    def list_all(
+    async def list_all(
         status: Optional[IncidentStatus] = None,
         severity: Optional[IncidentSeverity] = None,
         assignee_id: Optional[str] = None,
@@ -157,12 +141,15 @@ class IncidentService:
         """List incidents with optional filters."""
         repo = IncidentService._get_repository()
         if repo:
-            return _maybe_await(repo.list_all(
-                status=status,
-                severity=severity,
-                assignee_id=assignee_id,
-                reporter_id=reporter_id,
-            )) or []
+            return (
+                await repo.list_all(
+                    status=status,
+                    severity=severity,
+                    assignee_id=assignee_id,
+                    reporter_id=reporter_id,
+                )
+                or []
+            )
 
         # Fallback: filter in-memory store
         incidents = list(_IN_MEMORY_STORE.values())
@@ -177,14 +164,14 @@ class IncidentService:
         return incidents
 
     @staticmethod
-    def update(incident_id: str, update: IncidentUpdate) -> Optional[Incident]:
+    async def update(incident_id: str, update: IncidentUpdate) -> Optional[Incident]:
         """Update an incident's fields. Returns updated incident or None if not found."""
         if not incident_id:
             return None
 
         repo = IncidentService._get_repository()
         if repo:
-            inc = _maybe_await(repo.update(incident_id, update))
+            inc = await repo.update(incident_id, update)
             if inc:
                 _IN_MEMORY_STORE[incident_id] = inc
                 clean_inc_id = str(incident_id).replace("\n", "").replace("\r", "")
@@ -210,7 +197,7 @@ class IncidentService:
         return inc
 
     @staticmethod
-    def add_comment(
+    async def add_comment(
         incident_id: str,
         data: IncidentCommentCreate,
         author_id: str,
@@ -230,7 +217,7 @@ class IncidentService:
 
         repo = IncidentService._get_repository()
         if repo:
-            inc = _maybe_await(repo.add_comment(incident_id, comment))
+            inc = await repo.add_comment(incident_id, comment)
             if inc:
                 _IN_MEMORY_STORE[incident_id] = inc
                 clean_inc_id = str(incident_id).replace("\n", "").replace("\r", "")
@@ -251,7 +238,7 @@ class IncidentService:
         return inc
 
     @staticmethod
-    def delete(incident_id: str) -> bool:
+    async def delete(incident_id: str) -> bool:
         """Delete an incident by ID. Returns True if deleted, False otherwise."""
         if not incident_id:
             return False
@@ -259,7 +246,7 @@ class IncidentService:
         repo = IncidentService._get_repository()
         deleted = False
         if repo:
-            deleted = bool(_maybe_await(repo.delete(incident_id)))
+            deleted = bool(await repo.delete(incident_id))
 
         if incident_id in _IN_MEMORY_STORE:
             del _IN_MEMORY_STORE[incident_id]
@@ -271,11 +258,11 @@ class IncidentService:
         return deleted
 
     @staticmethod
-    def stats() -> dict:
+    async def stats() -> dict:
         """Return summary statistics: counts by status, severity, etc."""
         repo = IncidentService._get_repository()
         if repo:
-            res = _maybe_await(repo.stats())
+            res = await repo.stats()
             return res if isinstance(res, dict) else {}
 
         # Fallback: compute from memory

@@ -21,7 +21,8 @@ import os
 from typing import Any, Dict, List, Optional, Set
 from unittest.mock import AsyncMock, MagicMock
 
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 
 from .base import AIProvider, ProviderExecutionStatus, ProviderRawResponse
 from .prompt import SYSTEM_INSTRUCTION, build_t3_prompt, sanitize_untrusted_input
@@ -42,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 # Environment variables with sensible defaults
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-GEMINI_MODEL = os.getenv("T3_GEMINI_MODEL", "gemini-1.5-flash")
+GEMINI_MODEL = os.getenv("T3_GEMINI_MODEL", "gemini-3.8-flash")
 T3_TIMEOUT_SEC = float(os.getenv("T3_TIMEOUT_SEC", "2.5"))
 T3_MAX_RETRIES = int(os.getenv("T3_MAX_RETRIES", "2"))
 T3_RETRY_BACKOFF = float(os.getenv("T3_RETRY_BACKOFF", "1.0"))
@@ -66,7 +67,7 @@ class T3Service:
         self.max_retries = T3_MAX_RETRIES
         self.fallback_score = T3_FALLBACK_SCORE
         self._initialized = False
-        self._model = None
+        self._client: Optional[genai.Client] = None
 
         # Instantiate router
         self.router = router or Tier3Router(
@@ -74,19 +75,15 @@ class T3Service:
             fallback_score=self.fallback_score,
         )
 
-        # Initialize legacy Gemini client if API key is present
+        # Initialize Gemini client if API key is present
         api_key = os.getenv("GEMINI_API_KEY")
         if api_key and api_key.strip():
             try:
-                genai.configure(api_key=api_key)
-                self._model = genai.GenerativeModel(
-                    model_name=GEMINI_MODEL,
-                    system_instruction=self.SYSTEM_INSTRUCTION,
-                )
+                self._client = genai.Client(api_key=api_key.strip())
                 self._initialized = True
-                logger.info("T3Service legacy Gemini client initialized with model: %s", GEMINI_MODEL)
+                logger.info("T3Service Gemini client initialized with model: %s", GEMINI_MODEL)
             except Exception as e:
-                logger.error("Failed to initialize legacy Gemini model in T3Service: %s", e)
+                logger.error("Failed to initialize Gemini client in T3Service: %s", e)
                 self._initialized = False
         else:
             # If any other provider in router is available, mark service ready
@@ -101,7 +98,7 @@ class T3Service:
         """Return True if any provider is configured and available."""
         if not self._initialized:
             return False
-        return self.router.has_available_provider() or self._model is not None
+        return self.router.has_available_provider() or self._client is not None
 
     async def _call_gemini_with_timeout(
         self,
@@ -109,22 +106,24 @@ class T3Service:
         original_body: str,
     ) -> tuple[Optional[T3Result], Optional[str], Optional[str]]:
         """
-        Call Gemini directly and parse through the canonical validation pipeline.
+        Call Gemini directly via google-genai and parse through the canonical validation pipeline.
         Maintains exact interface for Phase 1.5A unit and security tests.
         """
-        if self._model is None:
-            return None, "AI_UNAVAILABLE", "Gemini model is not initialized."
+        if self._client is None:
+            return None, "AI_UNAVAILABLE", "Gemini client is not initialized."
 
         try:
+            config = types.GenerateContentConfig(
+                system_instruction=self.SYSTEM_INSTRUCTION,
+                response_mime_type="application/json",
+                temperature=0.0,
+                max_output_tokens=500,
+            )
             response = await asyncio.wait_for(
-                asyncio.to_thread(
-                    self._model.generate_content,
-                    prompt,
-                    generation_config=genai.types.GenerationConfig(
-                        response_mime_type="application/json",
-                        temperature=0.0,
-                        max_output_tokens=500,
-                    ),
+                self._client.aio.models.generate_content(
+                    model=GEMINI_MODEL,
+                    contents=prompt,
+                    config=config,
                 ),
                 timeout=self.timeout_sec,
             )

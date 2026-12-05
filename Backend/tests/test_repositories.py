@@ -8,6 +8,7 @@ import time
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from analytics.models import FalsePositiveReport, PolicyRule
 from auth.models import UserInDB, UserRole, UserStatus, UserUpdate
@@ -40,18 +41,14 @@ from webhooks.models import WebhookDelivery, WebhookEventType, WebhookSubscripti
 @pytest.fixture
 def sqlite_session_factory():
     """In-memory SQLite database for testing SQL repository adapters."""
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(bind=engine)
     factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     return factory
-
-
-import inspect
-
-async def _a(val):
-    if inspect.isawaitable(val):
-        return await val
-    return val
 
 
 # ── User Repository Parity Tests ───────────────────────────────────────────────
@@ -74,28 +71,28 @@ async def test_user_repository_crud_and_tokens(repo_type, sqlite_session_factory
         status=UserStatus.ACTIVE,
         created_at="2026-01-01T00:00:00Z",
     )
-    await _a(repo.save(u))
+    await repo.save(u)
 
     # Fetch by ID & Email & Clerk ID
-    assert (await _a(repo.get_by_id("u-100"))) is not None
-    assert (await _a(repo.get_by_clerk_id("user_clerk_100"))) is not None
-    assert (await _a(repo.get_by_email("test@domain.com"))) is not None
-    assert (await _a(repo.get_by_email("nonexistent@domain.com"))) is None
+    assert (await repo.get_by_id("u-100")) is not None
+    assert (await repo.get_by_clerk_id("user_clerk_100")) is not None
+    assert (await repo.get_by_email("test@domain.com")) is not None
+    assert (await repo.get_by_email("nonexistent@domain.com")) is None
 
     # Update
-    updated = await _a(repo.update("u-100", UserUpdate(full_name="Updated Name", role=UserRole.ANALYST)))
+    updated = await repo.update("u-100", UserUpdate(full_name="Updated Name", role=UserRole.ANALYST))
     assert updated.full_name == "Updated Name"
     assert updated.role == UserRole.ANALYST
 
     # Scan count and risk score increment
-    await _a(repo.increment_scan("u-100", 80.0))
-    u_after = await _a(repo.get_by_id("u-100"))
+    await repo.increment_scan("u-100", 80.0)
+    u_after = await repo.get_by_id("u-100")
     assert u_after.scan_count == 1
     assert u_after.risk_score == 80.0
 
     # Delete
-    assert (await _a(repo.delete("u-100"))) is True
-    assert (await _a(repo.get_by_id("u-100"))) is None
+    assert (await repo.delete("u-100")) is True
+    assert (await repo.get_by_id("u-100")) is None
 
 
 # ── Incident Repository Parity Tests ──────────────────────────────────────────
@@ -118,11 +115,11 @@ async def test_incident_repository_crud(repo_type, sqlite_session_factory):
         created_at="2026-01-01T00:00:00Z",
         updated_at="2026-01-01T00:00:00Z",
     )
-    await _a(repo.save(inc))
+    await repo.save(inc)
 
-    assert (await _a(repo.get_by_id("inc-1"))) is not None
-    assert len(await _a(repo.list_all(status=IncidentStatus.OPEN))) == 1
-    assert len(await _a(repo.list_all(severity=IncidentSeverity.LOW))) == 0
+    assert (await repo.get_by_id("inc-1")) is not None
+    assert len(await repo.list_all(status=IncidentStatus.OPEN)) == 1
+    assert len(await repo.list_all(severity=IncidentSeverity.LOW)) == 0
 
     # Add comment
     c = IncidentComment(
@@ -132,23 +129,23 @@ async def test_incident_repository_crud(repo_type, sqlite_session_factory):
         body="Triaged and confirmed malicious.",
         created_at="2026-01-01T01:00:00Z",
     )
-    await _a(repo.add_comment("inc-1", c))
-    inc_with_comm = await _a(repo.get_by_id("inc-1"))
+    await repo.add_comment("inc-1", c)
+    inc_with_comm = await repo.get_by_id("inc-1")
     assert len(inc_with_comm.comments) == 1
     assert inc_with_comm.comments[0].body == "Triaged and confirmed malicious."
 
     # Update status to resolved
-    await _a(repo.update("inc-1", IncidentUpdate(status=IncidentStatus.RESOLVED)))
-    assert (await _a(repo.get_by_id("inc-1"))).status == IncidentStatus.RESOLVED
+    await repo.update("inc-1", IncidentUpdate(status=IncidentStatus.RESOLVED))
+    assert (await repo.get_by_id("inc-1")).status == IncidentStatus.RESOLVED
 
     # Stats
-    stats = await _a(repo.stats())
+    stats = await repo.stats()
     assert stats["total"] == 1
     assert stats["resolved"] == 1
 
     # Delete
-    assert (await _a(repo.delete("inc-1"))) is True
-    assert (await _a(repo.get_by_id("inc-1"))) is None
+    assert (await repo.delete("inc-1")) is True
+    assert (await repo.get_by_id("inc-1")) is None
 
 
 # ── Analytics Repository Tests ────────────────────────────────────────────────
@@ -159,36 +156,34 @@ async def test_analytics_repository_full_flow():
     repo = InMemoryAnalyticsRepository()
 
     # Record scan event
-    await _a(
-        repo.record_scan_event(
-            {
-                "scan_id": "s-1",
-                "timestamp": "2026-01-01T12:00:00Z",
-                "ts": time.time(),
-                "hour": 12,
-                "day": 2,
-                "sender_domain": "spoofed.com",
-                "subject": "Urgent payroll",
-                "final_score": 88.0,
-                "verdict": "CRITICAL",
-                "category": "Credential",
-            }
-        )
+    await repo.record_scan_event(
+        {
+            "scan_id": "s-1",
+            "timestamp": "2026-01-01T12:00:00Z",
+            "ts": time.time(),
+            "hour": 12,
+            "day": 2,
+            "sender_domain": "spoofed.com",
+            "subject": "Urgent payroll",
+            "final_score": 88.0,
+            "verdict": "CRITICAL",
+            "category": "Credential",
+        }
     )
 
-    events = await _a(repo.get_scan_events())
+    events = await repo.get_scan_events()
     assert len(events) == 1
     assert events[0]["scan_id"] == "s-1"
 
-    summary = await _a(repo.get_dashboard_summary())
+    summary = await repo.get_dashboard_summary()
     assert summary.total_scans_today == 1
     assert summary.critical_today == 1
 
-    feed = await _a(repo.get_threat_feed())
+    feed = await repo.get_threat_feed()
     assert len(feed) == 1
     assert feed[0].id == "s-1"
 
-    heatmap = await _a(repo.get_threat_heatmap())
+    heatmap = await repo.get_threat_heatmap()
     assert len(heatmap) == 7 * 24  # 168 hours total
 
     # False positive reporting and review
@@ -201,12 +196,12 @@ async def test_analytics_repository_full_flow():
         original_verdict="CRITICAL",
         created_at="2026-01-01T13:00:00Z",
     )
-    await _a(repo.save_false_positive(fp))
-    assert len(await _a(repo.list_false_positives(reviewed=False))) == 1
+    await repo.save_false_positive(fp)
+    assert len(await repo.list_false_positives(reviewed=False)) == 1
 
-    reviewed = await _a(repo.review_false_positive("fp-1", "admin-1", "Whitelisted partner domain"))
+    reviewed = await repo.review_false_positive("fp-1", "admin-1", "Whitelisted partner domain")
     assert reviewed.reviewed is True
-    assert len(await _a(repo.list_false_positives(reviewed=False))) == 0
+    assert len(await repo.list_false_positives(reviewed=False)) == 0
 
     # Policy rules
     rule = PolicyRule(
@@ -220,9 +215,9 @@ async def test_analytics_repository_full_flow():
         created_by="admin-1",
         created_at="2026-01-01T00:00:00Z",
     )
-    await _a(repo.save_policy_rule(rule))
-    assert len(await _a(repo.list_policy_rules())) == 1
-    assert (await _a(repo.delete_policy_rule("pr-1"))) is True
+    await repo.save_policy_rule(rule)
+    assert len(await repo.list_policy_rules()) == 1
+    assert (await repo.delete_policy_rule("pr-1")) is True
 
 
 # ── Webhook Repository Tests ──────────────────────────────────────────────────
@@ -239,9 +234,9 @@ async def test_webhook_repository():
         secret="secret12345678901234567890123456789012",
         created_at="2026-01-01T00:00:00Z",
     )
-    await _a(repo.save_subscription(sub))
-    assert (await _a(repo.get_subscription("w-1"))) is not None
-    assert len(await _a(repo.list_subscriptions())) == 1
+    await repo.save_subscription(sub)
+    assert (await repo.get_subscription("w-1")) is not None
+    assert len(await repo.list_subscriptions()) == 1
 
     delivery = WebhookDelivery(
         id="d-1",
@@ -251,11 +246,11 @@ async def test_webhook_repository():
         status="success",
         attempted_at="2026-01-01T00:00:01Z",
     )
-    await _a(repo.record_delivery(delivery))
-    assert len(await _a(repo.get_delivery_log())) == 1
+    await repo.record_delivery(delivery)
+    assert len(await repo.get_delivery_log()) == 1
 
-    assert (await _a(repo.delete_subscription("w-1"))) is True
-    assert (await _a(repo.get_subscription("w-1"))) is None
+    assert (await repo.delete_subscription("w-1")) is True
+    assert (await repo.get_subscription("w-1")) is None
 
 
 # ── Cache Backend Tests ───────────────────────────────────────────────────────

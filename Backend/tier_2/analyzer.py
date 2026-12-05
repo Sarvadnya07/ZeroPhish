@@ -131,9 +131,9 @@ class ThreatAnalyzer:
 
         import urllib.parse
         try:
-            from security.middleware import is_safe_url
+            from security.middleware import PinnedSSRFTransport, SSRFBlockedError, is_safe_url
         except ImportError:
-            from Backend.security.middleware import is_safe_url
+            from Backend.security.middleware import PinnedSSRFTransport, SSRFBlockedError, is_safe_url
 
         # Validate initial URL
         if not is_safe_url(url, allow_http=True):
@@ -150,6 +150,8 @@ class ThreatAnalyzer:
                 timeout=2.0,
                 follow_redirects=False,
                 verify=True,
+                trust_env=False,
+                transport=PinnedSSRFTransport(allow_http=True),
             ) as client:
                 for _ in range(max_redirects):
                     response = await client.head(current_url)
@@ -176,6 +178,9 @@ class ThreatAnalyzer:
                     else:
                         break
                 return current_url, flags
+        except SSRFBlockedError:
+            logger.warning("SSRF transport blocked redirect target for %s", current_url[:50])
+            return current_url, ["ssrf_blocked"]
         except httpx.TimeoutException:
             return current_url, ["redirect_timeout"]
         except Exception as e:
@@ -231,12 +236,17 @@ class ThreatAnalyzer:
         link_score = 0
         flagged: List[str] = []
 
+        import urllib.parse
+
         for link in links or []:
             if not link:
                 continue
             lowered_link = link.lower()
-            domain_match = re.search(r"https?://([^/]+)", lowered_link)
-            domain = domain_match.group(1) if domain_match else ""
+            try:
+                parsed_link = urllib.parse.urlparse(lowered_link)
+                hostname = (parsed_link.hostname or "").strip().lower().rstrip(".")
+            except ValueError:
+                hostname = ""
 
             suspicious_match = cls.SUSPICIOUS_URLS_RE.search(lowered_link)
             if suspicious_match:
@@ -255,7 +265,10 @@ class ThreatAnalyzer:
                 link_score += 10
                 flagged.append("suspicious_tld")
 
-            if any(shortener in domain for shortener in cls.URL_SHORTENERS):
+            if hostname and any(
+                hostname == shortener or hostname.endswith(f".{shortener}")
+                for shortener in cls.URL_SHORTENERS
+            ):
                 link_score += 5
                 final_url, redirect_flags = await cls.track_redirects(link)
                 flagged.extend(redirect_flags)

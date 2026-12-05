@@ -19,6 +19,7 @@ from typing import Generator, Optional
 from sqlalchemy import create_engine, event  # type: ignore[reportMissingImports]
 from sqlalchemy.engine import Engine  # type: ignore[reportMissingImports]
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker  # type: ignore[reportMissingImports]
+from sqlalchemy.pool import StaticPool  # type: ignore[reportMissingImports]
 
 logger = logging.getLogger(__name__)
 
@@ -49,8 +50,9 @@ def _create_engine(url: str) -> Engine:
 
     if _is_sqlite(url):
         connect_args = {"check_same_thread": False}
-        # SQLite doesn't support pooling effectively; use NullPool or leave default.
-        # We'll keep default pool (null pool) for SQLite.
+        # In-memory SQLite databases require StaticPool so thread-pool workers share the same connection.
+        if ":memory:" in url or url.rstrip("/") == "sqlite:":
+            pool_config = {"poolclass": StaticPool}
     elif _is_postgresql(url):
         # PostgreSQL: use a connection pool with reasonable limits
         pool_config = {
@@ -144,8 +146,11 @@ def init_db(force: bool = False) -> None:
         logger.warning("Cannot initialize database: DATABASE_URL not set.")
         return
 
-    env = (os.getenv("ZEROPHISH_ENV") or os.getenv("ENV", "development")).lower()
-    auto_migrate = os.getenv("AUTO_MIGRATE", "true").lower() in ("true", "1", "yes")
+    from security.env import resolve_runtime_env
+
+    env = resolve_runtime_env()
+    default_auto = "false" if env == "production" else "true"
+    auto_migrate = os.getenv("AUTO_MIGRATE", default_auto).lower() in ("true", "1", "yes")
 
     if env == "production" and not auto_migrate:
         logger.info("Production mode: runtime auto-migration disabled. Relying on pre-deploy migration runner.")
@@ -174,3 +179,15 @@ def init_db(force: bool = False) -> None:
     Base.metadata.create_all(bind=_engine)
     logger.info("Database tables created.")
     _db_initialized = True
+
+
+def close_db() -> None:
+    """Dispose database engine connection pool on graceful shutdown."""
+    global _db_initialized
+    if _engine is not None:
+        try:
+            _engine.dispose()
+            logger.info("Database engine connection pool disposed.")
+        except Exception as exc:
+            logger.warning("Failed to dispose database engine cleanly: %s", exc)
+    _db_initialized = False

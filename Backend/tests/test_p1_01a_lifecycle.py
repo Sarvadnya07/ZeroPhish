@@ -25,6 +25,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from infrastructure.database import Base
 from models.gateway_models import (
@@ -85,7 +86,11 @@ def _make_dummy_scan(
 
 @pytest.mark.asyncio
 async def test_same_worker_lifecycle():
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(bind=engine)
     session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     repo = SQLScanResultRepository(session_factory)
@@ -246,7 +251,11 @@ async def test_restart_boundary_preserves_state():
 
 @pytest.mark.asyncio
 async def test_stale_incomplete_update_does_not_overwrite_complete_sql():
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(bind=engine)
     session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     repo = SQLScanResultRepository(session_factory)
@@ -313,7 +322,11 @@ async def test_stale_incomplete_update_does_not_overwrite_complete_in_memory():
 
 @pytest.mark.asyncio
 async def test_expiry_and_count_semantics():
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(bind=engine)
     session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     repo = SQLScanResultRepository(session_factory)
@@ -346,7 +359,11 @@ async def test_expiry_and_count_semantics():
 
 @pytest.mark.asyncio
 async def test_persistence_failure_raises_and_does_not_mask_as_safe():
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(bind=engine)
     session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     repo = SQLScanResultRepository(session_factory)
@@ -365,7 +382,7 @@ async def test_persistence_failure_raises_and_does_not_mask_as_safe():
 @pytest.mark.asyncio
 async def test_cross_worker_estimated_completion_calculation():
     """Verify that a worker without scan_started_at in local memory computes estimated_completion_ms from durable timestamp."""
-    from gateway import gateway_status, scan_started_at
+    from gateway import GatewayIdentity, gateway_status, scan_started_at
     from fastapi import Request
     from unittest.mock import AsyncMock, MagicMock
     from models.gateway_models import ScanStatusResponse
@@ -386,7 +403,7 @@ async def test_cross_worker_estimated_completion_calculation():
         status_resp: ScanStatusResponse = await gateway_status(
             request=req,
             scan_id=scan_id,
-            api_key="test-key",
+            identity=GatewayIdentity(auth_type="api_key", actor_id="test", role="admin"),
         )
 
         assert status_resp.scan_id == scan_id

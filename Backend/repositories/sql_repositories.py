@@ -4,14 +4,93 @@ SQLAlchemy repository implementations for durable relational storage.
 
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import datetime as _dt
+import functools
 import json
 import logging
+import os
+import threading
 import time
 from collections import defaultdict
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+_DB_POOL_WORKERS = max(4, int(os.getenv("DB_THREAD_POOL_WORKERS", "16")))
+_DB_EXECUTOR: Optional[ThreadPoolExecutor] = ThreadPoolExecutor(
+    max_workers=_DB_POOL_WORKERS,
+    thread_name_prefix="zerophish-db",
+)
+_DB_EXECUTOR_LOCK = threading.Lock()
+_STATIC_POOL_LOCKS: Dict[int, threading.RLock] = {}
+_STATIC_POOL_LOCKS_GUARD = threading.Lock()
+
+
+def _get_db_executor() -> ThreadPoolExecutor:
+    """Return the active bounded DB thread pool, recreating if shut down."""
+    global _DB_EXECUTOR
+    with _DB_EXECUTOR_LOCK:
+        if _DB_EXECUTOR is None or getattr(_DB_EXECUTOR, "_shutdown", False):
+            _DB_EXECUTOR = ThreadPoolExecutor(
+                max_workers=_DB_POOL_WORKERS,
+                thread_name_prefix="zerophish-db",
+            )
+        return _DB_EXECUTOR
+
+
+def shutdown_db_executor(wait: bool = True) -> None:
+    """Shut down the bounded DB thread pool and clear StaticPool lock registry."""
+    global _DB_EXECUTOR
+    with _DB_EXECUTOR_LOCK:
+        executor = _DB_EXECUTOR
+        _DB_EXECUTOR = None
+    if executor is not None:
+        executor.shutdown(wait=wait)
+    with _STATIC_POOL_LOCKS_GUARD:
+        _STATIC_POOL_LOCKS.clear()
+
+
+def _get_static_pool_lock(target: Any) -> Optional[threading.RLock]:
+    """Serialize access only when sharing an in-memory SQLite StaticPool connection across threads."""
+    sf = getattr(target, "_session_factory", None)
+    kw = getattr(sf, "kw", None)
+    bind = kw.get("bind") if isinstance(kw, dict) else None
+    pool = getattr(bind, "pool", None)
+    if pool is not None and type(pool).__name__ == "StaticPool":
+        key = id(bind)
+        with _STATIC_POOL_LOCKS_GUARD:
+            lock = _STATIC_POOL_LOCKS.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                _STATIC_POOL_LOCKS[key] = lock
+            return lock
+    return None
+
+
+async def _run_db(fn: Callable[..., _T], *args: Any, **kwargs: Any) -> _T:
+    """Execute synchronous SQLAlchemy work on a bounded thread pool."""
+    loop = asyncio.get_running_loop()
+    static_lock = _get_static_pool_lock(args[0]) if args else None
+
+    def _invoke() -> _T:
+        if static_lock is not None:
+            with static_lock:
+                return fn(*args, **kwargs)
+        return fn(*args, **kwargs)
+
+    return await loop.run_in_executor(_get_db_executor(), _invoke)
+
+
+def _async_db(sync_method: Callable[..., _T]) -> Callable[..., Any]:
+    """Wrap a synchronous SQLAlchemy repository method as an async coroutine."""
+    @functools.wraps(sync_method)
+    async def _wrapper(*args: Any, **kwargs: Any) -> _T:
+        return await _run_db(sync_method, *args, **kwargs)
+
+    return _wrapper
 
 try:
     from sqlalchemy.orm import Session  # type: ignore[import-not-found]
@@ -86,21 +165,25 @@ class SQLUserRepository:
             last_login=u.last_login,
         )
 
+    @_async_db
     def get_by_id(self, user_id: str) -> Optional[UserInDB]:
         with self._session_factory() as session:
             u = session.query(UserDB).filter(UserDB.id == user_id).first()
             return self._to_user_in_db(u) if u else None
 
+    @_async_db
     def get_by_clerk_id(self, clerk_user_id: str) -> Optional[UserInDB]:
         with self._session_factory() as session:
             u = session.query(UserDB).filter(UserDB.clerk_user_id == clerk_user_id).first()
             return self._to_user_in_db(u) if u else None
 
+    @_async_db
     def get_by_email(self, email: str) -> Optional[UserInDB]:
         with self._session_factory() as session:
             u = session.query(UserDB).filter(UserDB.email == email.lower().strip()).first()
             return self._to_user_in_db(u) if u else None
 
+    @_async_db
     def save(self, user: UserInDB) -> UserInDB:
         with self._session_factory() as session:
             try:
@@ -133,6 +216,7 @@ class SQLUserRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def list_all(self, role: Optional[UserRole] = None) -> List[UserInDB]:
         with self._session_factory() as session:
             q = session.query(UserDB)
@@ -140,6 +224,7 @@ class SQLUserRepository:
                 q = q.filter(UserDB.role == role.value)
             return [self._to_user_in_db(u) for u in q.all()]
 
+    @_async_db
     def update(self, user_id: str, update: UserUpdate) -> Optional[UserInDB]:
         with self._session_factory() as session:
             try:
@@ -158,6 +243,7 @@ class SQLUserRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def delete(self, user_id: str) -> bool:
         with self._session_factory() as session:
             try:
@@ -171,6 +257,7 @@ class SQLUserRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def store_token(self, token: str, user_id: str, expires_at: float) -> None:
         with self._session_factory() as session:
             try:
@@ -181,6 +268,7 @@ class SQLUserRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def validate_token(self, token: str) -> Optional[UserInDB]:
         with self._session_factory() as session:
             rec = session.query(TokenRevocationDB).filter(TokenRevocationDB.token == token).first()
@@ -196,6 +284,7 @@ class SQLUserRepository:
             u = session.query(UserDB).filter(UserDB.id == rec.user_id).first()
             return self._to_user_in_db(u) if u else None
 
+    @_async_db
     def revoke_token(self, token: str) -> None:
         with self._session_factory() as session:
             try:
@@ -207,6 +296,7 @@ class SQLUserRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def increment_scan(self, user_id: str, final_score: float) -> None:
         with self._session_factory() as session:
             try:
@@ -257,6 +347,7 @@ class SQLIncidentRepository:
             ],
         )
 
+    @_async_db
     def save(self, incident: Incident) -> Incident:
         with self._session_factory() as session:
             try:
@@ -286,11 +377,13 @@ class SQLIncidentRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def get_by_id(self, incident_id: str) -> Optional[Incident]:
         with self._session_factory() as session:
             inc = session.query(IncidentDB).filter(IncidentDB.id == incident_id).first()
             return self._to_incident(inc) if inc else None
 
+    @_async_db
     def list_all(
         self,
         status: Optional[IncidentStatus] = None,
@@ -311,6 +404,7 @@ class SQLIncidentRepository:
             items = q.order_by(IncidentDB.created_at.desc()).all()
             return [self._to_incident(i) for i in items]
 
+    @_async_db
     def update(self, incident_id: str, update: IncidentUpdate) -> Optional[Incident]:
         with self._session_factory() as session:
             try:
@@ -345,6 +439,7 @@ class SQLIncidentRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def add_comment(self, incident_id: str, comment: IncidentComment) -> Optional[Incident]:
         with self._session_factory() as session:
             try:
@@ -367,6 +462,7 @@ class SQLIncidentRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def delete(self, incident_id: str) -> bool:
         with self._session_factory() as session:
             try:
@@ -380,6 +476,7 @@ class SQLIncidentRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def stats(self) -> Dict[str, Any]:
         with self._session_factory() as session:
             items = session.query(IncidentDB).all()
@@ -403,7 +500,8 @@ class SQLScanResultRepository:
     def __init__(self, session_factory):
         self._session_factory = session_factory
 
-    async def save(self, scan_id: str, scan_data: Any) -> None:
+    @_async_db
+    def save(self, scan_id: str, scan_data: Any) -> None:
         try:
             data_dict = scan_data.model_dump(mode="json") if hasattr(scan_data, "model_dump") else scan_data
         except Exception:
@@ -451,7 +549,8 @@ class SQLScanResultRepository:
                 session.rollback()
                 raise
 
-    async def get(self, scan_id: str) -> Optional[Any]:
+    @_async_db
+    def get(self, scan_id: str) -> Optional[Any]:
         with self._session_factory() as session:
             row = session.query(ScanResultDB).filter(ScanResultDB.scan_id == scan_id).first()
             if not row or not row.data_json:
@@ -462,7 +561,8 @@ class SQLScanResultRepository:
             except Exception:
                 return None
 
-    async def delete(self, scan_id: str) -> bool:
+    @_async_db
+    def delete(self, scan_id: str) -> bool:
         with self._session_factory() as session:
             try:
                 row = session.query(ScanResultDB).filter(ScanResultDB.scan_id == scan_id).first()
@@ -475,7 +575,8 @@ class SQLScanResultRepository:
                 session.rollback()
                 raise
 
-    async def list_all(self, limit: int = 100) -> List[Any]:
+    @_async_db
+    def list_all(self, limit: int = 100) -> List[Any]:
         with self._session_factory() as session:
             rows = (
                 session.query(ScanResultDB)
@@ -491,11 +592,13 @@ class SQLScanResultRepository:
                     continue
             return results
 
-    async def count(self) -> int:
+    @_async_db
+    def count(self) -> int:
         with self._session_factory() as session:
             return session.query(ScanResultDB).count()
 
-    async def count_pending(self) -> int:
+    @_async_db
+    def count_pending(self) -> int:
         with self._session_factory() as session:
             return session.query(ScanResultDB).filter(ScanResultDB.complete == False).count()
 
@@ -503,6 +606,7 @@ class SQLScanResultRepository:
 class SQLAnalyticsRepository:
     def __init__(self, session_factory):
         self._session_factory = session_factory
+        self._metrics_lock = threading.Lock()
         self._model_metrics = ModelMetrics(
             model_id="cybersectony/phishing-email-detection-distilbert_v2.1",
             accuracy=0.972,
@@ -516,6 +620,7 @@ class SQLAnalyticsRepository:
             last_evaluated=_dt.datetime.now(_dt.timezone.utc),
         )
 
+    @_async_db
     def record_scan_event(self, event: Dict[str, Any]) -> None:
         with self._session_factory() as session:
             try:
@@ -540,8 +645,10 @@ class SQLAnalyticsRepository:
             except Exception:
                 session.rollback()
                 raise
-        self._model_metrics.total_inferences += 1
+        with self._metrics_lock:
+            self._model_metrics.total_inferences += 1
 
+    @_async_db
     def get_scan_events(self, limit: int = 10000) -> List[Dict[str, Any]]:
         with self._session_factory() as session:
             rows = session.query(ScanEventDB).order_by(ScanEventDB.id.desc()).limit(limit).all()
@@ -565,6 +672,7 @@ class SQLAnalyticsRepository:
                 for r in reversed(rows)
             ]
 
+    @_async_db
     def get_dashboard_summary(self) -> AdminDashboardSummary:
         now = _dt.datetime.now(_dt.timezone.utc)
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -614,6 +722,7 @@ class SQLAnalyticsRepository:
             model_accuracy=self._model_metrics.accuracy,
         )
 
+    @_async_db
     def get_threat_heatmap(self) -> List[ThreatHeatmapEntry]:
         with self._session_factory() as session:
             events = session.query(ScanEventDB.day, ScanEventDB.hour, ScanEventDB.final_score).all()
@@ -639,6 +748,7 @@ class SQLAnalyticsRepository:
                     result.append(ThreatHeatmapEntry(day=d, hour=h, count=0, avg_score=0.0))
         return sorted(result, key=lambda x: (x.day, x.hour))
 
+    @_async_db
     def get_threat_feed(self, limit: int = 50) -> List[ThreatFeedItem]:
         with self._session_factory() as session:
             rows = (
@@ -664,25 +774,33 @@ class SQLAnalyticsRepository:
                 for r in rows
             ]
 
+    @_async_db
     def get_model_metrics(self) -> ModelMetrics:
-        return self._model_metrics
+        with self._metrics_lock:
+            return self._model_metrics.model_copy()
 
+    def _update_model_metrics_sync(self, fp_delta: int = 0, fn_delta: int = 0) -> None:
+        with self._metrics_lock:
+            n = max(self._model_metrics.total_inferences, 1)
+            if fp_delta:
+                self._model_metrics.false_positive_rate = min(
+                    1.0, self._model_metrics.false_positive_rate + fp_delta / n
+                )
+            if fn_delta:
+                self._model_metrics.false_negative_rate = min(
+                    1.0, self._model_metrics.false_negative_rate + fn_delta / n
+                )
+            self._model_metrics.accuracy = max(
+                0.0,
+                1.0 - self._model_metrics.false_positive_rate - self._model_metrics.false_negative_rate,
+            )
+            self._model_metrics.last_evaluated = _dt.datetime.now(_dt.timezone.utc)
+
+    @_async_db
     def update_model_metrics(self, fp_delta: int = 0, fn_delta: int = 0) -> None:
-        n = max(self._model_metrics.total_inferences, 1)
-        if fp_delta:
-            self._model_metrics.false_positive_rate = min(
-                1.0, self._model_metrics.false_positive_rate + fp_delta / n
-            )
-        if fn_delta:
-            self._model_metrics.false_negative_rate = min(
-                1.0, self._model_metrics.false_negative_rate + fn_delta / n
-            )
-        self._model_metrics.accuracy = max(
-            0.0,
-            1.0 - self._model_metrics.false_positive_rate - self._model_metrics.false_negative_rate,
-        )
-        self._model_metrics.last_evaluated = _dt.datetime.now(_dt.timezone.utc)
+        self._update_model_metrics_sync(fp_delta=fp_delta, fn_delta=fn_delta)
 
+    @_async_db
     def save_false_positive(self, report: FalsePositiveReport) -> FalsePositiveReport:
         with self._session_factory() as session:
             try:
@@ -711,6 +829,7 @@ class SQLAnalyticsRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def list_false_positives(self, reviewed: Optional[bool] = None) -> List[FalsePositiveReport]:
         with self._session_factory() as session:
             query = session.query(FalsePositiveDB)
@@ -733,6 +852,7 @@ class SQLAnalyticsRepository:
                 for r in rows
             ]
 
+    @_async_db
     def review_false_positive(
         self, fp_id: str, reviewer_id: str, resolution: str
     ) -> Optional[FalsePositiveReport]:
@@ -745,7 +865,7 @@ class SQLAnalyticsRepository:
                 row.reviewer_id = reviewer_id
                 row.resolution = resolution
                 session.commit()
-                self.update_model_metrics(fp_delta=1)
+                self._update_model_metrics_sync(fp_delta=1)
                 return FalsePositiveReport(
                     id=row.id,
                     scan_id=row.scan_id,
@@ -762,6 +882,7 @@ class SQLAnalyticsRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def save_policy_rule(self, rule: PolicyRule) -> PolicyRule:
         with self._session_factory() as session:
             try:
@@ -792,6 +913,7 @@ class SQLAnalyticsRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def list_policy_rules(self) -> List[PolicyRule]:
         with self._session_factory() as session:
             rows = session.query(PolicyRuleDB).all()
@@ -810,6 +932,7 @@ class SQLAnalyticsRepository:
                 for r in rows
             ]
 
+    @_async_db
     def delete_policy_rule(self, rule_id: str) -> bool:
         with self._session_factory() as session:
             try:
@@ -828,6 +951,7 @@ class SQLWebhookRepository:
     def __init__(self, session_factory):
         self._session_factory = session_factory
 
+    @_async_db
     def save_subscription(self, subscription: WebhookSubscription) -> WebhookSubscription:
         events_json = json.dumps([e.value if hasattr(e, "value") else str(e) for e in subscription.events])
         headers_json = json.dumps(subscription.headers)
@@ -865,6 +989,7 @@ class SQLWebhookRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def get_subscription(self, sub_id: str) -> Optional[WebhookSubscription]:
         with self._session_factory() as session:
             r = session.query(WebhookSubscriptionDB).filter(WebhookSubscriptionDB.id == sub_id).first()
@@ -882,6 +1007,7 @@ class SQLWebhookRepository:
                 headers=json.loads(r.headers_json or "{}"),
             )
 
+    @_async_db
     def list_subscriptions(self, owner_id: Optional[str] = None) -> List[WebhookSubscription]:
         with self._session_factory() as session:
             query = session.query(WebhookSubscriptionDB)
@@ -903,6 +1029,7 @@ class SQLWebhookRepository:
                 for r in rows
             ]
 
+    @_async_db
     def delete_subscription(self, sub_id: str, owner_id: Optional[str] = None) -> bool:
         with self._session_factory() as session:
             try:
@@ -918,6 +1045,7 @@ class SQLWebhookRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def record_delivery(self, delivery: WebhookDelivery) -> None:
         with self._session_factory() as session:
             try:
@@ -939,6 +1067,7 @@ class SQLWebhookRepository:
                 session.rollback()
                 raise
 
+    @_async_db
     def get_delivery_log(self, limit: int = 100) -> List[WebhookDelivery]:
         with self._session_factory() as session:
             rows = (
@@ -995,7 +1124,8 @@ class SQLScanAuditRepository:
             details=details,
         )
 
-    async def record_event(self, event: ScanAuditEvent) -> ScanAuditEvent:
+    @_async_db
+    def record_event(self, event: ScanAuditEvent) -> ScanAuditEvent:
         details_json = json.dumps(getattr(event, "details", {}) or {}, default=str)
         ts_dt = _to_datetime(getattr(event, "timestamp", None)) or _dt.datetime.now(_dt.timezone.utc)
         created_at = ts_dt.timestamp()
@@ -1033,7 +1163,8 @@ class SQLScanAuditRepository:
                 session.rollback()
                 raise
 
-    async def list_events(
+    @_async_db
+    def list_events(
         self,
         scan_id: Optional[str] = None,
         correlation_id: Optional[str] = None,
@@ -1048,7 +1179,8 @@ class SQLScanAuditRepository:
             rows = query.order_by(ScanAuditEventDB.created_at.asc(), ScanAuditEventDB.id.asc()).limit(limit).all()
             return [self._to_scan_audit_event(r) for r in rows]
 
-    async def count(self, scan_id: Optional[str] = None) -> int:
+    @_async_db
+    def count(self, scan_id: Optional[str] = None) -> int:
         with self._session_factory() as session:
             query = session.query(ScanAuditEventDB)
             if scan_id:

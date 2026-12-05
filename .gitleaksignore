@@ -5,3 +5,9 @@ c8f640d2e94dcbf3aca2cadb4577dd8915998b3d:Frontend/.env.example:stripe-access-tok
 d0a9aa0dbe9c0b08c35047caeb5214a624b3ff27:Backend/ml/data/staging_workload.py:generic-api-key:60
 d4212236b6609666b58639a1816f03294b69a693:Backend/tests/test_repositories.py:generic-api-key:239
 d4212236b6609666b58639a1816f03294b69a693:Backend/tests/test_completion_gaps.py:generic-api-key:177
+64e7a7afca39c1b0732ddc15accc0d39bc534949:Backend/tests/test_p1_03_gateway_scan_audit_trail.py:generic-api-key:484
+64e7a7afca39c1b0732ddc15accc0d39bc534949:Backend/tests/test_p1_03_gateway_scan_audit_trail.py:generic-api-key:487
+1d8f1fc4c711db5b14b0e8c7dfb7976834fed9e2:Backend/tests/test_p1_03_gateway_scan_audit_trail.py:generic-api-key:484
+1d8f1fc4c711db5b14b0e8c7dfb7976834fed9e2:Backend/tests/test_p1_03_gateway_scan_audit_trail.py:generic-api-key:487
+b7d93aad8c0641e8cf7ec1f3a18ac2471e79e199:Backend/tests/test_p1_03_gateway_scan_audit_trail.py:generic-api-key:284
+3303e1f06567c714fb26434623accb7d8b1fe8e2:Backend/tests/test_p1_03_gateway_scan_audit_trail.py:generic-api-key:284

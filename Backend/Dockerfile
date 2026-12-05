@@ -61,5 +61,5 @@ EXPOSE 8001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -f http://localhost:8001/gateway/health || exit 1
 
-# Production gateway launch with multi-worker ASGI server
-CMD ["uvicorn", "gateway:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "4"]
+# Production gateway launch: run migrations once before uvicorn forks workers
+CMD ["python", "start.py"]

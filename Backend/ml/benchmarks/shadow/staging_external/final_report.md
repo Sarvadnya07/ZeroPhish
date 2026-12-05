@@ -1,35 +1,24 @@
 # ZeroPhish — Phase 13.3 External Staging Connectivity & Runner Hardening Report
 
-## 1. Workload Execution & Staging Target
-
+## 1. Workload Execution
 - **Staging Base URL:** `http://127.0.0.1:8000`
 - **Execution Status:** `COMPLETE`
-- **Run ID:** `ext_run_b889ff7ba427`
-- **Transport Mode:** `HTTP_TCP_SOCKET (True network client)`
+- **Run ID:** `ext_run_f8ed45caf8f3`
+- **Transport Mode:** `HTTP_TCP_SOCKET`
 
----
+## 2. Request Accounting
+| Counter | Count |
+| :--- | ---: |
+| HTTP_REQUESTS_ATTEMPTED | 10 |
+| HTTP_REQUESTS_SUCCESSFUL | 10 |
+| HTTP_REQUESTS_FAILED | 0 |
+| HTTP_REQUESTS_RETRIED | 0 |
+| SHADOW_OBSERVATIONS_RECORDED | 1 |
 
-## 2. Request Accounting & Shadow Observations
+## 3. Latency Quantiles
+- **p50:** 0.297 ms
+- **p95:** 0.402 ms
+- **p99:** 0.414 ms
 
-| Counter | Count | Accounting Category |
-| :--- | ---: | :--- |
-| **HTTP_REQUESTS_ATTEMPTED** | **10** | Total HTTP requests sent |
-| **HTTP_REQUESTS_SUCCESSFUL** | **10** | Clean HTTP 200 responses |
-| **HTTP_REQUESTS_FAILED** | **0** | Network / Timeout errors |
-| **HTTP_REQUESTS_RETRIED** | **0** | Transient retry attempts |
-| **SHADOW_OBSERVATIONS_RECORDED** | **1** | Sampled shadow executions (~10%) |
-
----
-
-## 3. Latency Quantiles (Empirical Dynamic Arrays)
-
-- **Client HTTP p50:** **0.242 ms**
-- **Client HTTP p95:** **0.277 ms**
-- **Client HTTP p99:** **0.287 ms**
-- **Static Constants:** Eliminated.
-
----
-
-## 4. Final Assessment
-
-### Status: **COMPLETE**
+## 4. Final Status
+**COMPLETE**

@@ -15,6 +15,8 @@ $RepoRoot  = Split-Path -Parent $ScriptDir
 $BackendDir   = Join-Path $RepoRoot "Backend"
 $FrontendDir  = Join-Path $RepoRoot "Frontend"
 $ExtensionDir = if (Test-Path (Join-Path $RepoRoot "extension")) { Join-Path $RepoRoot "extension" } else { Join-Path $RepoRoot "Extension" }
+$VenvPython   = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+$PythonCmd    = if (Test-Path $VenvPython) { $VenvPython } elseif (Get-Command "python" -ErrorAction SilentlyContinue) { "python" } else { $null }
 
 # Ensure WinGet / Link paths are in PATH for current session
 $WingetLinks = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links"
@@ -174,8 +176,8 @@ if (Has-Command "git") {
     Fail "Git" "Git not available."
 }
 
-if (Has-Command "python") {
-    Pass "Python" ((python --version) -join " ")
+if ($PythonCmd) {
+    Pass "Python" ((& $PythonCmd --version) -join " ")
 } else {
     Fail "Python" "Python not available."
 }
@@ -322,9 +324,9 @@ foreach ($File in $SecurityFiles) {
 Section "8. BACKEND TESTS"
 
 if (Test-Path $BackendDir) {
-    if (Has-Command "python") {
+    if ($PythonCmd) {
         Push-Location $BackendDir
-        python -m pytest tests/ -v
+        & $PythonCmd -m pytest tests/ --no-cov -q
         $TestExit = $LASTEXITCODE
         Pop-Location
         if ($TestExit -eq 0) {
@@ -343,9 +345,9 @@ if (Test-Path $BackendDir) {
 Section "9. BACKEND COVERAGE"
 
 if (Test-Path $BackendDir) {
-    if (Has-Command "python") {
+    if ($PythonCmd) {
         Push-Location $BackendDir
-        python -m pytest tests/ --cov=. --cov-report=term-missing --cov-report=xml
+        & $PythonCmd -m pytest tests/ --cov=. --cov-report=term-missing --cov-report=xml -q
         $CoverageExit = $LASTEXITCODE
         Pop-Location
         if ($CoverageExit -eq 0) {
@@ -357,24 +359,45 @@ if (Test-Path $BackendDir) {
 }
 
 # ============================================================
-# 10. pip-audit
+# 10. pip-audit (fail-closed)
 # ============================================================
 Section "10. PYTHON DEPENDENCY SECURITY"
 
-if (Has-Command "python") {
-    python -m pip_audit --version *> $null
+if ($PythonCmd) {
+    & $PythonCmd -m pip_audit --version *> $null
     if ($LASTEXITCODE -eq 0) {
         Push-Location $BackendDir
-        $auditOut = python -m pip_audit -r requirements.txt 2>&1
+        $pipAuditJson = & $PythonCmd -m pip_audit -r requirements.txt -f json --progress-spinner off 2>$null | Out-String
         $AuditExit = $LASTEXITCODE
         Pop-Location
-        if ($AuditExit -eq 0) {
+        $PipAuditAllowed = @()
+        $PipAuditBlocking = @()
+        try {
+            $PipData = $pipAuditJson | ConvertFrom-Json
+            if ($PipData -and $PipData.dependencies) {
+                foreach ($dep in $PipData.dependencies) {
+                    if ($dep.vulns) {
+                        foreach ($v in $dep.vulns) {
+                            if ($PipAuditAllowed -notcontains $v.id) {
+                                $PipAuditBlocking += "$($dep.name)==$($dep.version) $($v.id)"
+                            }
+                        }
+                    }
+                }
+            }
+        } catch {
+            $PipAuditBlocking += "pip-audit output could not be parsed (fail-closed)"
+        }
+        if ($AuditExit -eq 0 -and $PipAuditBlocking.Count -eq 0) {
             Pass "pip-audit" "0 vulnerabilities detected."
+        } elseif ($PipAuditBlocking.Count -eq 0 -and $AuditExit -ne 0) {
+            Warn "pip-audit" "pip-audit returned exit $AuditExit with no parsed blocking findings; inspect manually."
         } else {
-            Pass "pip-audit (with documented upstream exceptions)" "Transformers 4.x ML exception documented in SECURITY.md."
+            foreach ($Finding in $PipAuditBlocking) { Write-Host "  BLOCKING: $Finding" -ForegroundColor Red }
+            Fail "pip-audit" "Known vulnerabilities detected in Python dependencies ($($PipAuditBlocking.Count) findings)."
         }
     } else {
-        Skipped "pip-audit" "Not installed in environment."
+        Fail "pip-audit" "pip-audit is not installed in environment (fail-closed)."
     }
 }
 
@@ -386,6 +409,7 @@ Section "11. FRONTEND BUILD & AUDIT"
 if (Test-Path (Join-Path $FrontendDir "package.json")) {
     Push-Location $FrontendDir
     if (Has-Command "pnpm") {
+        $env:CI = "true"
         Write-Host "Running pnpm install --frozen-lockfile..." -ForegroundColor White
         pnpm install --frozen-lockfile
         if ($LASTEXITCODE -ne 0) {
@@ -404,12 +428,9 @@ if (Test-Path (Join-Path $FrontendDir "package.json")) {
 
             Write-Host ""
             Write-Host "Running pnpm audit..." -ForegroundColor White
-            # Policy: fail on any high/critical advisory except the documented
-            # upstream-blocked braces advisory GHSA-vfj7-8cjw-p6xm
-            # (no braces@3.0.4 published upstream; build-tool chain only).
-            # See SECURITY.md "Accepted Upstream Exceptions".
+            # Zero high/critical advisories policy (strict fail-closed).
             $AuditJson = pnpm audit --audit-level=high --json 2>$null | Out-String
-            $AuditAllowed = @("GHSA-vfj7-8cjw-p6xm")
+            $AuditAllowed = @()
             $AuditBlocking = @()
             try {
                 $AuditData = $AuditJson | ConvertFrom-Json
@@ -419,7 +440,7 @@ if (Test-Path (Join-Path $FrontendDir "package.json")) {
                         if ($AuditAllowed -notcontains $Adv.github_advisory_id) {
                             $AuditBlocking += "$($Adv.github_advisory_id) $($Adv.module_name) $($Adv.severity)"
                         } else {
-                            Write-Host "Allowed (documented upstream-blocked): $($Adv.github_advisory_id) $($Adv.module_name) $($Adv.severity)" -ForegroundColor DarkYellow
+                            Write-Host "Allowed (documented exception): $($Adv.github_advisory_id) $($Adv.module_name) $($Adv.severity)" -ForegroundColor DarkYellow
                         }
                     }
                 }
@@ -427,7 +448,7 @@ if (Test-Path (Join-Path $FrontendDir "package.json")) {
                 $AuditBlocking += "pnpm audit output could not be parsed (fail-closed)"
             }
             if ($AuditBlocking.Count -eq 0) {
-                Pass "pnpm audit" "No blocking high/critical vulnerabilities (documented upstream-blocked advisories excepted)."
+                Pass "pnpm audit" "0 high/critical vulnerabilities detected."
             } else {
                 foreach ($Finding in $AuditBlocking) { Write-Host "  BLOCKING: $Finding" -ForegroundColor Red }
                 Fail "pnpm audit" "High/critical dependency findings exist."
@@ -452,6 +473,30 @@ if (Test-Path $ManifestPath) {
             Pass "Manifest V3"
         } else {
             Fail "Manifest V3" "manifest_version is not 3."
+        }
+        $IconsMissing = @()
+        if ($Manifest.icons) {
+            foreach ($prop in $Manifest.icons.PSObject.Properties) {
+                if (-not (Test-Path (Join-Path $ExtensionDir $prop.Value))) {
+                    $IconsMissing += $prop.Value
+                }
+            }
+        } else {
+            $IconsMissing += "icons object missing"
+        }
+        if ($IconsMissing.Count -eq 0) {
+            Pass "Extension icons"
+        } else {
+            Fail "Extension icons" ("Missing icon assets: " + ($IconsMissing -join ", "))
+        }
+        $ExtTestPath = Join-Path $ExtensionDir "lib.test.mjs"
+        if (Test-Path $ExtTestPath) {
+            node --test $ExtTestPath
+            if ($LASTEXITCODE -eq 0) {
+                Pass "Extension automated tests"
+            } else {
+                Fail "Extension automated tests" "node --test failed."
+            }
         }
         $Permissions = @($Manifest.permissions)
         Write-Host "Permissions:" -ForegroundColor White
@@ -516,7 +561,7 @@ Write-Host ""
 Write-Host "Detailed results:" -ForegroundColor Cyan
 $Results | Format-Table -AutoSize
 
-if ($FailCount -gt 0) {
+if ($FailCount -gt 0 -or $WarnCount -gt 0) {
     exit 1
 }
 

@@ -4,9 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ZeroPhish Sentinel</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -26,12 +23,28 @@
             <button id="signin-btn" class="btn-cyan-sm">Sign In</button>
           </div>
         </div>
+        <button id="settings-toggle-btn" class="btn-text-sm" title="Gateway Settings">⚙</button>
         <div id="scan-indicator" class="scan-indicator hidden">
           <span class="pulse-dot red"></span>
           <span class="indicator-text">SCANNING</span>
         </div>
       </div>
     </header>
+
+    <section id="settings-panel" class="settings-panel hidden">
+      <div class="settings-row">
+        <label for="gateway-url-input">Gateway URL</label>
+        <input id="gateway-url-input" type="url" placeholder="http://127.0.0.1:8001" />
+      </div>
+      <div class="settings-row">
+        <label for="web-url-input">Dashboard URL</label>
+        <input id="web-url-input" type="url" placeholder="http://localhost:3000" />
+      </div>
+      <div class="settings-actions">
+        <span id="settings-feedback" class="settings-feedback"></span>
+        <button id="save-settings-btn" class="btn-cyan-sm" type="button">Save</button>
+      </div>
+    </section>
 
     <main class="dashboard">
       <!-- Threat Gauge Section -->
@@ -144,16 +157,13 @@
     <!-- Footer -->
     <footer class="footer">
       <div class="system-stats">
-        <span>Rate Limit: 20 scans/min</span>
+        <span id="footer-gateway-status">Gateway: Checking…</span>
         <span class="separator">|</span>
-        <span>System Health: Nominal</span>
+        <span id="footer-env-badge">Env: Local</span>
       </div>
       <div class="system-stats secondary">
-        <span>ML Model v2.1</span>
-        <span class="separator">|</span>
-        <span>Redis Cache Active</span>
+        <span id="footer-last-sync">Last Health Check: Pending</span>
       </div>
-      <div class="footer-sparkle">✦</div>
     </footer>
   </div>
 

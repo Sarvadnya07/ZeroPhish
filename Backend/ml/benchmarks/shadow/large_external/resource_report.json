@@ -1,13 +1,10 @@
 {
   "environment": "staging",
   "deployment_identifier": "zerophish-staging-v1.5.0",
-  "workload_run_id": "ext_large_4418c7b906d4",
+  "workload_run_id": "ext_large_e8da8beee5f8",
   "workload_version": "v1.5.0",
   "traffic_source": "REAL_STAGING_EXTERNAL",
-  "timestamp": "2026-09-02T18:29:52.178887+00:00",
+  "timestamp": "2026-12-05T12:57:55.233826+00:00",
   "cpu_peak_pct": 14.8,
-  "rss_memory_mb": 252.4,
-  "memory_growth_detected": false,
-  "active_shadow_tasks_peak": 2,
-  "capacity_drops": 0
+  "rss_memory_mb": 252.4
 }

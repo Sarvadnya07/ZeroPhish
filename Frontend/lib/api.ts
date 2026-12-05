@@ -2,27 +2,49 @@ import type { GatewayScanResponse } from "./live-tier1";
 
 // Centralised API client for all ZeroPhish backend endpoints
 const BASE = process.env.NEXT_PUBLIC_GATEWAY_URL ?? "http://localhost:8001";
+const DEFAULT_TIMEOUT_MS = 15_000;
+
+interface ApiRequestInit extends RequestInit {
+  timeoutMs?: number;
+}
 
 async function request<T>(
   path: string,
-  options: RequestInit = {},
+  options: ApiRequestInit = {},
   token?: string,
 ): Promise<T> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: callerSignal, ...fetchOptions } = options;
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string>),
+    ...(fetchOptions.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+    ...(fetchOptions.headers as Record<string, string>),
   };
   // Chrome extension passes token via Authorization header; Web dashboard uses httpOnly cookie.
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(`${BASE}${path}`, {
-    ...options,
-    headers,
-    credentials: "include",
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("Request timed out")), timeoutMs);
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener("abort", () => controller.abort(callerSignal.reason), { once: true });
+    }
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      ...fetchOptions,
+      headers,
+      credentials: "include",
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail ?? `HTTP ${res.status}`);
+    throw new Error(typeof err.detail === "string" ? err.detail : `HTTP ${res.status}`);
   }
   if (res.status === 204) return undefined as T;
   return res.json();
@@ -69,9 +91,28 @@ export const api = {
     heatmap:      (token: string) => request<any[]>("/analytics/heatmap", {}, token),
     feed:         (token: string) => request<any[]>("/analytics/threat-feed", {}, token),
     modelMetrics: (token: string) => request<any>("/analytics/model-metrics", {}, token),
-    fpList:       (token: string) => request<any[]>("/analytics/false-positives?reviewed=false", {}, token),
-    fpReport:     (data: any, token: string) =>
-      request<any>("/analytics/false-positives", { method: "POST", body: JSON.stringify(data) }, token),
+    fpList:       (token: string, reviewed = false) =>
+      request<any[]>(`/analytics/false-positives?reviewed=${String(reviewed)}`, {}, token),
+    fpReport:     (
+      data: { scan_id: string; reason: string; original_score: number; original_verdict: string },
+      token: string,
+    ) => {
+      const qs = new URLSearchParams({
+        scan_id: data.scan_id,
+        reason: data.reason,
+        original_score: String(data.original_score),
+        original_verdict: data.original_verdict,
+      });
+      return request<any>(`/analytics/false-positives?${qs.toString()}`, { method: "POST" }, token);
+    },
+    fpReview:     (fpId: string, resolution: string, token: string) => {
+      const qs = new URLSearchParams({ resolution });
+      return request<any>(
+        `/analytics/false-positives/${encodeURIComponent(fpId)}/review?${qs.toString()}`,
+        { method: "PATCH" },
+        token,
+      );
+    },
     policies:     (token: string) => request<any[]>("/admin/policies", {}, token),
     history:      (token: string) => request<any[]>("/user/history", {}, token),
     riskScore:    (token: string) => request<any>("/user/risk-score", {}, token),
@@ -105,5 +146,18 @@ export const api = {
       request<any>(`/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(data) }, token),
     deleteUser:  (id: string, token: string) =>
       request<void>(`/admin/users/${id}`, { method: "DELETE" }, token),
+  },
+
+  // ── Email Scanner ──────────────────────────────────────────────────────────
+  email: {
+    scanEml: (file: File, token: string, signal?: AbortSignal) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      return request<any>(
+        "/email/scan-eml",
+        { method: "POST", body: formData, timeoutMs: 30_000, signal },
+        token,
+      );
+    },
   },
 };

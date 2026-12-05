@@ -2,6 +2,12 @@
   "manifest_version": 3,
   "name": "ZeroPhish",
   "version": "1.1.0",
+  "description": "Real-time AI-powered phishing, credential-theft, and visual brand spoofing defense for Gmail and web sessions.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
   },
@@ -15,6 +21,9 @@
     "https://mail.google.com/*",
     "http://127.0.0.1:8001/*",
     "http://localhost:8001/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -33,6 +42,11 @@
     }
   ],
   "action": {
-    "default_title": "Open ZeroPhish"
+    "default_title": "Open ZeroPhish",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   }
 }

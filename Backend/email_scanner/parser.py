@@ -76,6 +76,11 @@ SHORTENERS_RE = re.compile(
     re.IGNORECASE,
 )
 MAX_LINKS = 200
+MAX_MIME_PARTS = 100
+MAX_ATTACHMENTS = 20
+MAX_ATTACHMENT_BYTES = 10_000_000
+MAX_TOTAL_DECODED_BYTES = 10_000_000
+MAX_BODY_TEXT_BYTES = 1_000_000
 
 # RTLO characters (Right-to-Left Override)
 RTLO_CHARS = {"\u202e", "\u202b", "\u202d", "\u2066", "\u2067", "\u2068", "\u2069"}
@@ -139,45 +144,78 @@ class EmlParser:
 
     @staticmethod
     def _walk_parts(msg: Message) -> Tuple[str, str, List[AttachmentInfo]]:
-        """Walk through MIME parts to extract body and attachments."""
+        """Walk through MIME parts to extract body and attachments within strict resource bounds."""
         body_text = ""
         body_html = ""
         attachments: List[AttachmentInfo] = []
+        part_count = 0
+        total_decoded_bytes = 0
+
+        def _decode_bounded(part: Message, max_bytes: int) -> bytes:
+            raw_payload = part.get_payload(decode=False)
+            if isinstance(raw_payload, (str, bytes)):
+                # Quick pre-check on encoded payload size (base64 is ~4/3x, so > 2*max_bytes is definitely oversized)
+                if len(raw_payload) > max_bytes * 2 + 4096:
+                    raise ValueError(f"MIME part exceeds maximum allowed size ({max_bytes} bytes)")
+            decoded = part.get_payload(decode=True)
+            if decoded is None:
+                return b""
+            if isinstance(decoded, str):
+                decoded_bytes = decoded.encode("utf-8", errors="ignore")
+            elif isinstance(decoded, (bytes, bytearray, memoryview)):
+                decoded_bytes = bytes(decoded)
+            else:
+                decoded_bytes = str(decoded).encode("utf-8", errors="ignore")
+            if len(decoded_bytes) > max_bytes:
+                raise ValueError(f"Decoded MIME part exceeds maximum allowed size ({max_bytes} bytes)")
+            return decoded_bytes
 
         for part in msg.walk():
+            part_count += 1
+            if part_count > MAX_MIME_PARTS:
+                raise ValueError(f"Email exceeds maximum MIME part limit ({MAX_MIME_PARTS})")
+
             content_type = part.get_content_type()
             content_disposition = str(part.get("Content-Disposition", "")).lower()
             filename = part.get_filename()
 
             if filename or "attachment" in content_disposition:
-                # This is an attachment
+                if len(attachments) >= MAX_ATTACHMENTS:
+                    raise ValueError(f"Email exceeds maximum attachment limit ({MAX_ATTACHMENTS})")
+                remaining_budget = MAX_TOTAL_DECODED_BYTES - total_decoded_bytes
+                if remaining_budget <= 0:
+                    raise ValueError(
+                        f"Email exceeds aggregate decoded size limit ({MAX_TOTAL_DECODED_BYTES} bytes)"
+                    )
                 resolved_filename = filename or "unnamed_attachment"
-                payload = part.get_payload(decode=True)
-                if payload is None:
-                    payload = b""
-                elif isinstance(payload, str):
-                    payload = payload.encode("utf-8", errors="ignore")
-                elif not isinstance(payload, (bytes, bytearray, memoryview)):
-                    payload = str(payload).encode("utf-8", errors="ignore")
+                payload = _decode_bounded(part, min(MAX_ATTACHMENT_BYTES, remaining_budget))
+                total_decoded_bytes += len(payload)
                 attachments.append(EmlParser._analyse_attachment(resolved_filename, content_type, payload))
                 continue
 
-            # Body parts
             if content_type == "text/plain" and not body_text:
                 try:
-                    payload = part.get_payload(decode=True)
-                    if isinstance(payload, bytes):
+                    remaining_budget = min(MAX_BODY_TEXT_BYTES, MAX_TOTAL_DECODED_BYTES - total_decoded_bytes)
+                    if remaining_budget > 0:
+                        payload = _decode_bounded(part, remaining_budget)
+                        total_decoded_bytes += len(payload)
                         charset = part.get_content_charset() or "utf-8"
                         body_text = payload.decode(charset, errors="replace")
+                except ValueError:
+                    raise
                 except Exception as e:
                     logger.debug("Could not decode text/plain part: %s", e)
 
             elif content_type == "text/html" and not body_html:
                 try:
-                    payload = part.get_payload(decode=True)
-                    if isinstance(payload, bytes):
+                    remaining_budget = min(MAX_BODY_TEXT_BYTES, MAX_TOTAL_DECODED_BYTES - total_decoded_bytes)
+                    if remaining_budget > 0:
+                        payload = _decode_bounded(part, remaining_budget)
+                        total_decoded_bytes += len(payload)
                         charset = part.get_content_charset() or "utf-8"
                         body_html = payload.decode(charset, errors="replace")
+                except ValueError:
+                    raise
                 except Exception as e:
                     logger.debug("Could not decode text/html part: %s", e)
 

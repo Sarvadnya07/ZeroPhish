@@ -1,7 +1,7 @@
 """
 Gemini Provider Adapter for Tier 3
 ==================================
-Implements AIProvider for Google Gemini using google-generativeai.
+Implements AIProvider for Google Gemini using the official google-genai SDK.
 """
 
 from __future__ import annotations
@@ -12,16 +12,19 @@ import os
 import time
 from typing import Any, Optional
 
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 
 from ..base import AIProvider, ProviderCapabilities, ProviderExecutionStatus, ProviderRawResponse
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+
 
 class GeminiProvider(AIProvider):
     """
-    Adapter for Google Gemini models via google.generativeai SDK.
+    Adapter for Google Gemini models via google-genai SDK.
     """
 
     def __init__(
@@ -30,8 +33,8 @@ class GeminiProvider(AIProvider):
         model_name: Optional[str] = None,
     ) -> None:
         self._explicit_key = api_key
-        self._model_name = model_name or os.getenv("T3_GEMINI_MODEL", "gemini-1.5-flash")
-        self._model = None
+        self._model_name = model_name or os.getenv("T3_GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+        self._client: Optional[genai.Client] = None
         self._capabilities = ProviderCapabilities(
             provider_id="gemini",
             display_name="Google Gemini",
@@ -45,18 +48,17 @@ class GeminiProvider(AIProvider):
             local=False,
             estimated_latency_ms=1200,
             requires_auth=True,
-            supported_models=["gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash-exp"],
+            supported_models=["gemini-3.8-flash", "gemini-3.8-pro", "gemini-2.5-flash"],
         )
 
         key = self._get_api_key()
         if key:
             try:
-                genai.configure(api_key=key)
-                self._model = genai.GenerativeModel(model_name=self._model_name)
+                self._client = genai.Client(api_key=key)
                 logger.info("GeminiProvider initialized with model: %s", self._model_name)
             except Exception as e:
                 logger.error("Failed to initialize GeminiProvider: %s", e)
-                self._model = None
+                self._client = None
 
     def _get_api_key(self) -> Optional[str]:
         if self._explicit_key is not None:
@@ -74,6 +76,22 @@ class GeminiProvider(AIProvider):
     async def health_check(self) -> bool:
         return self.is_available()
 
+    def _ensure_client(self) -> Optional[genai.Client]:
+        if self._client is not None:
+            return self._client
+        active_key = self._get_api_key()
+        if active_key and active_key.strip():
+            self._client = genai.Client(api_key=active_key.strip())
+        return self._client
+
+    def _map_exception_status(self, exc: Exception) -> ProviderExecutionStatus:
+        err_str = str(exc).lower()
+        if "quota" in err_str or "resourceexhausted" in err_str or "429" in err_str:
+            return ProviderExecutionStatus.RATE_LIMITED
+        if "401" in err_str or "403" in err_str or "api_key" in err_str or "unauthenticated" in err_str:
+            return ProviderExecutionStatus.AUTH_ERROR
+        return ProviderExecutionStatus.PROVIDER_ERROR
+
     async def generate_analysis(
         self,
         prompt: str,
@@ -88,48 +106,46 @@ class GeminiProvider(AIProvider):
                 provider_id="gemini",
                 model=self._model_name,
                 status=ProviderExecutionStatus.UNAVAILABLE,
-                error_message="Gemini API key is not configured or model failed initialization.",
+                error_message="Gemini API key is not configured or client failed initialization.",
             )
 
-        active_key = self._get_api_key()
-        if self._model is None and active_key:
-            try:
-                genai.configure(api_key=active_key)
-                self._model = genai.GenerativeModel(model_name=self._model_name)
-            except Exception as e:
-                logger.error("Failed to initialize Gemini model: %s", e)
+        try:
+            client = self._ensure_client()
+            if client is None:
                 return ProviderRawResponse(
                     provider_id="gemini",
                     model=self._model_name,
-                    status=ProviderExecutionStatus.PROVIDER_ERROR,
-                    error_message=f"Gemini initialization error: {e}",
+                    status=ProviderExecutionStatus.UNAVAILABLE,
+                    error_message="Gemini API key is not configured.",
                 )
+        except Exception as e:
+            logger.error("Failed to initialize Gemini client: %s", e)
+            return ProviderRawResponse(
+                provider_id="gemini",
+                model=self._model_name,
+                status=ProviderExecutionStatus.PROVIDER_ERROR,
+                error_message=f"Gemini initialization error: {e}",
+            )
 
         try:
-            # Re-create or wrap with system_instruction if provided
-            active_model = self._model
-            if system_instruction:
-                active_model = genai.GenerativeModel(
-                    model_name=self._model_name,
-                    system_instruction=system_instruction,
-                )
-
+            config = types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                response_mime_type="application/json",
+                temperature=0.0,
+                max_output_tokens=500,
+            )
             response = await asyncio.wait_for(
-                asyncio.to_thread(
-                    active_model.generate_content,
-                    prompt,
-                    generation_config=genai.types.GenerationConfig(
-                        response_mime_type="application/json",
-                        temperature=0.0,
-                        max_output_tokens=500,
-                    ),
+                client.aio.models.generate_content(
+                    model=self._model_name,
+                    contents=prompt,
+                    config=config,
                 ),
                 timeout=timeout_sec,
             )
 
             latency_ms = (time.perf_counter() - start_t) * 1000.0
-
-            if not response or not response.text:
+            raw_text = getattr(response, "text", None) if response else None
+            if not raw_text:
                 return ProviderRawResponse(
                     provider_id="gemini",
                     model=self._model_name,
@@ -142,7 +158,7 @@ class GeminiProvider(AIProvider):
                 provider_id="gemini",
                 model=self._model_name,
                 status=ProviderExecutionStatus.SUCCESS,
-                raw_text=response.text,
+                raw_text=raw_text,
                 latency_ms=latency_ms,
             )
 
@@ -157,18 +173,10 @@ class GeminiProvider(AIProvider):
             )
         except Exception as e:
             latency_ms = (time.perf_counter() - start_t) * 1000.0
-            err_str = str(e).lower()
-            if "quota" in err_str or "resourceexhausted" in err_str or "429" in err_str:
-                status = ProviderExecutionStatus.RATE_LIMITED
-            elif "401" in err_str or "403" in err_str or "api_key" in err_str or "unauthenticated" in err_str:
-                status = ProviderExecutionStatus.AUTH_ERROR
-            else:
-                status = ProviderExecutionStatus.PROVIDER_ERROR
-
             return ProviderRawResponse(
                 provider_id="gemini",
                 model=self._model_name,
-                status=status,
+                status=self._map_exception_status(e),
                 latency_ms=latency_ms,
                 error_message=f"Gemini execution error: {e}",
             )
@@ -189,50 +197,47 @@ class GeminiProvider(AIProvider):
                 provider_id="gemini",
                 model=self._model_name,
                 status=ProviderExecutionStatus.UNAVAILABLE,
-                error_message="Gemini API key is not configured or model failed initialization.",
+                error_message="Gemini API key is not configured or client failed initialization.",
             )
 
-        active_key = self._get_api_key()
-        if self._model is None and active_key:
-            try:
-                genai.configure(api_key=active_key)
-                self._model = genai.GenerativeModel(model_name=self._model_name)
-            except Exception as e:
-                logger.error("Failed to initialize Gemini model: %s", e)
+        try:
+            client = self._ensure_client()
+            if client is None:
                 return ProviderRawResponse(
                     provider_id="gemini",
                     model=self._model_name,
-                    status=ProviderExecutionStatus.PROVIDER_ERROR,
-                    error_message=f"Gemini initialization error: {e}",
+                    status=ProviderExecutionStatus.UNAVAILABLE,
+                    error_message="Gemini API key is not configured.",
                 )
+        except Exception as e:
+            logger.error("Failed to initialize Gemini client: %s", e)
+            return ProviderRawResponse(
+                provider_id="gemini",
+                model=self._model_name,
+                status=ProviderExecutionStatus.PROVIDER_ERROR,
+                error_message=f"Gemini initialization error: {e}",
+            )
 
         try:
-            active_model = self._model
-            if system_instruction:
-                active_model = genai.GenerativeModel(
-                    model_name=self._model_name,
-                    system_instruction=system_instruction,
-                )
-
-            image_part = {"mime_type": mime_type, "data": image_bytes}
-            contents = [image_part, prompt]
-
+            image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
+            config = types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                response_mime_type="application/json",
+                temperature=0.0,
+                max_output_tokens=1024,
+            )
             response = await asyncio.wait_for(
-                asyncio.to_thread(
-                    active_model.generate_content,
-                    contents,
-                    generation_config=genai.types.GenerationConfig(
-                        response_mime_type="application/json",
-                        temperature=0.0,
-                        max_output_tokens=1024,
-                    ),
+                client.aio.models.generate_content(
+                    model=self._model_name,
+                    contents=[image_part, prompt],
+                    config=config,
                 ),
                 timeout=timeout_sec,
             )
 
             latency_ms = (time.perf_counter() - start_t) * 1000.0
-
-            if not response or not response.text:
+            raw_text = getattr(response, "text", None) if response else None
+            if not raw_text:
                 return ProviderRawResponse(
                     provider_id="gemini",
                     model=self._model_name,
@@ -245,7 +250,7 @@ class GeminiProvider(AIProvider):
                 provider_id="gemini",
                 model=self._model_name,
                 status=ProviderExecutionStatus.SUCCESS,
-                raw_text=response.text,
+                raw_text=raw_text,
                 latency_ms=latency_ms,
             )
 
@@ -260,18 +265,10 @@ class GeminiProvider(AIProvider):
             )
         except Exception as e:
             latency_ms = (time.perf_counter() - start_t) * 1000.0
-            err_str = str(e).lower()
-            if "quota" in err_str or "resourceexhausted" in err_str or "429" in err_str:
-                status = ProviderExecutionStatus.RATE_LIMITED
-            elif "401" in err_str or "403" in err_str or "api_key" in err_str or "unauthenticated" in err_str:
-                status = ProviderExecutionStatus.AUTH_ERROR
-            else:
-                status = ProviderExecutionStatus.PROVIDER_ERROR
-
             return ProviderRawResponse(
                 provider_id="gemini",
                 model=self._model_name,
-                status=status,
+                status=self._map_exception_status(e),
                 latency_ms=latency_ms,
                 error_message=f"Gemini multimodal execution error: {e}",
             )

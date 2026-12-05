@@ -11,8 +11,8 @@
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
   --border-zinc: rgba(255, 255, 255, 0.08);
-  --font-main: 'Inter', sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  --font-main: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 * {
@@ -490,6 +490,51 @@ body {
   color: var(--text-secondary);
   opacity: 0.2;
   font-size: 16px;
+}
+
+.settings-panel {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-zinc);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-row label {
+  font-size: 10px;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.settings-row input {
+  background: var(--bg-darker);
+  border: 1px solid var(--border-zinc);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  padding: 6px 8px;
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-feedback {
+  font-size: 10px;
+  color: var(--cyan-primary);
 }
 
 /* Scrollbar */

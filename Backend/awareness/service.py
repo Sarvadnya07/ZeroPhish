@@ -307,16 +307,15 @@ class AwarenessService:
 
     # ---------- Leaderboard ----------
     @staticmethod
-    def leaderboard(limit: int = 20) -> List[LeaderboardEntry]:
+    async def leaderboard(limit: int = 20) -> List[LeaderboardEntry]:
         """Compute and return the top users sorted by XP and detection score."""
         entries = []
         for user_id, prog in _progress.items():
             user = None
             try:
-                import concurrent.futures
-                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    user = pool.submit(asyncio.run, AuthService.get_user_by_id(user_id)).result()
-            except Exception:
+                user = await AuthService.get_user_by_id(user_id)
+            except Exception as e:
+                logger.debug("Leaderboard user lookup failed for %s: %s", str(user_id)[:32], e)
                 user = None
             display_name = user.full_name if user else user_id[:8]
 
@@ -325,8 +324,6 @@ class AwarenessService:
                     rank=1,  # will be updated after sorting
                     user_id=user_id,
                     display_name=display_name,
-                        title="",
-                        description="",
                     xp=prog.xp,
                     lessons_completed=len(prog.lessons_completed),
                     campaigns_reported=len(prog.campaigns_reported),

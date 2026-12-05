@@ -69,7 +69,7 @@ class OllamaProvider(AIProvider):
 
     async def health_check(self) -> bool:
         """Probe Ollama server version endpoint."""
-        if not self._enabled:
+        if not self.is_available():
             return False
         try:
             async with httpx.AsyncClient(timeout=1.0) as client:

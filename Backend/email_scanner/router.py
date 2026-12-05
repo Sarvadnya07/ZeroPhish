@@ -24,9 +24,9 @@ from .parser import EmlParser, EmlParseResult
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/email", tags=["email-scanner"])
 
-# Constants
+# Constants (aligned with RequestSizeLimitMiddleware)
 MAX_EML_SIZE = 10_000_000  # 10 MB
-MAX_ATTACHMENT_SIZE = 50_000_000  # 50 MB
+MAX_ATTACHMENT_SIZE = 10_000_000  # 10 MB
 
 
 async def _read_file_with_limit(
@@ -139,11 +139,11 @@ async def validate_domain(
         return result
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except Exception as e:
+    except Exception:
         logger.exception("DNS validation failed for %s by user %s", clean_domain, clean_user_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"DNS lookup failed: {e}",
+            detail="DNS lookup failed",
         )
 
 
@@ -154,21 +154,16 @@ async def validate_domain(
     description="Upload a single file for static analysis (magic bytes, entropy, macro detection).",
 )
 async def sandbox_attachment(
+    request: Request,
     file: Annotated[UploadFile, File(description="File to analyse")],
     current_user: User = Depends(require_auth),
 ) -> SandboxReport:
     """Static sandbox analysis for a single uploaded attachment."""
-    data = await file.read()
+    data = await _read_file_with_limit(file, request, max_bytes=MAX_ATTACHMENT_SIZE)
     if not data:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Empty file",
-        )
-
-    if len(data) > MAX_ATTACHMENT_SIZE:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"Attachment too large (max {MAX_ATTACHMENT_SIZE} bytes)",
         )
 
     clean_filename = str(file.filename or "unknown").replace("\n", "").replace("\r", "")

@@ -86,12 +86,6 @@ async def execute_tier3_with_circuit_breaker(
         sender_val: Optional[str] = None,
         subject_val: Optional[str] = None,
     ) -> Tier3Result:
-        # Check if any Tier 3 AI provider is configured and available
-        router = get_t3_router()
-        if not router.has_available_provider():
-            logger.warning("No Tier 3 AI provider configured or available.")
-            raise Tier3UnavailableError("No Tier 3 AI provider configured or available")
-
         try:
             # Execute AI analysis with timeout
             result = await asyncio.wait_for(
@@ -152,6 +146,17 @@ async def execute_tier3_with_circuit_breaker(
             execution_time_ms=0.0,
             provider="fallback",
             model="none",
+        )
+
+    # Fail-fast before touching circuit breaker when no AI provider is configured
+    router = get_t3_router()
+    if not router.has_available_provider():
+        logger.warning("No Tier 3 AI provider configured or available.")
+        return await _tier3_fallback(
+            body,
+            reason="No Tier 3 AI provider configured or available",
+            status="unavailable",
+            category="AI_UNAVAILABLE",
         )
 
     # Execute with circuit breaker if provided

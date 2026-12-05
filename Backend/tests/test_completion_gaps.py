@@ -13,6 +13,7 @@ import pytest
 from datetime import datetime, timezone
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from infrastructure.database import Base
 from infrastructure.models import (
@@ -44,7 +45,11 @@ from models.gateway_models import (
 
 @pytest.fixture
 def sqlite_session_factory():
-    engine = create_engine('sqlite:///:memory:', connect_args={'check_same_thread': False})
+    engine = create_engine(
+        'sqlite:///:memory:',
+        connect_args={'check_same_thread': False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(bind=engine)
     return sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -97,11 +102,12 @@ async def test_sql_scan_result_repository(sqlite_session_factory):
     assert await repo.count() == 0
 
 
-def test_sql_analytics_repository(sqlite_session_factory):
+@pytest.mark.asyncio
+async def test_sql_analytics_repository(sqlite_session_factory):
     repo = SQLAnalyticsRepository(sqlite_session_factory)
 
     # 1. Record scan events
-    repo.record_scan_event({
+    await repo.record_scan_event({
         'scan_id': 'ev-1',
         'timestamp': datetime.now(timezone.utc).isoformat(),
         'ts': 1700000000.0,
@@ -117,15 +123,15 @@ def test_sql_analytics_repository(sqlite_session_factory):
         'tier3_score': 90.0,
     })
 
-    events = repo.get_scan_events(limit=10)
+    events = await repo.get_scan_events(limit=10)
     assert len(events) == 1
     assert events[0]['sender_domain'] == 'evil-phish.com'
 
-    feed = repo.get_threat_feed(limit=5)
+    feed = await repo.get_threat_feed(limit=5)
     assert len(feed) == 1
     assert feed[0].verdict == 'CRITICAL'
 
-    heatmap = repo.get_threat_heatmap()
+    heatmap = await repo.get_threat_heatmap()
     assert len(heatmap) == 168  # 7 days * 24 hours
 
     # 2. False Positive
@@ -139,12 +145,12 @@ def test_sql_analytics_repository(sqlite_session_factory):
         reviewed=False,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
-    repo.save_false_positive(fp)
-    assert len(repo.list_false_positives(reviewed=False)) == 1
+    await repo.save_false_positive(fp)
+    assert len(await repo.list_false_positives(reviewed=False)) == 1
 
-    reviewed = repo.review_false_positive('fp-1', reviewer_id='admin-1', resolution='Approved as safe')
+    reviewed = await repo.review_false_positive('fp-1', reviewer_id='admin-1', resolution='Approved as safe')
     assert reviewed.reviewed is True
-    assert len(repo.list_false_positives(reviewed=False)) == 0
+    assert len(await repo.list_false_positives(reviewed=False)) == 0
 
     # 3. Policy rules
     policy = PolicyRule(
@@ -158,17 +164,18 @@ def test_sql_analytics_repository(sqlite_session_factory):
         created_by='admin-1',
         created_at=datetime.now(timezone.utc).isoformat(),
     )
-    repo.save_policy_rule(policy)
-    policies = repo.list_policy_rules()
+    await repo.save_policy_rule(policy)
+    policies = await repo.list_policy_rules()
     assert len(policies) == 1
     assert policies[0].name == 'Block suspicious TLD'
 
-    deleted_policy = repo.delete_policy_rule('pol-1')
+    deleted_policy = await repo.delete_policy_rule('pol-1')
     assert deleted_policy is True
-    assert len(repo.list_policy_rules()) == 0
+    assert len(await repo.list_policy_rules()) == 0
 
 
-def test_sql_webhook_repository(sqlite_session_factory):
+@pytest.mark.asyncio
+async def test_sql_webhook_repository(sqlite_session_factory):
     repo = SQLWebhookRepository(sqlite_session_factory)
 
     sub = WebhookSubscription(
@@ -182,9 +189,9 @@ def test_sql_webhook_repository(sqlite_session_factory):
         description='SIEM Critical Phishing Alerts',
         headers={'X-Custom-Auth': 'token123'},
     )
-    repo.save_subscription(sub)
+    await repo.save_subscription(sub)
 
-    subs = repo.list_subscriptions(owner_id='analyst-1')
+    subs = await repo.list_subscriptions(owner_id='analyst-1')
     assert len(subs) == 1
     assert str(subs[0].url).rstrip('/') == 'https://security.example.com/alerts'
 
@@ -201,15 +208,15 @@ def test_sql_webhook_repository(sqlite_session_factory):
         duration_ms=45.2,
         retries=0,
     )
-    repo.record_delivery(deliv)
+    await repo.record_delivery(deliv)
 
-    log = repo.get_delivery_log(limit=5)
+    log = await repo.get_delivery_log(limit=5)
     assert len(log) == 1
     assert log[0].status == 'success'
     assert log[0].http_status == 200
 
-    assert repo.delete_subscription('sub-1') is True
-    assert len(repo.list_subscriptions()) == 0
+    assert (await repo.delete_subscription('sub-1')) is True
+    assert len(await repo.list_subscriptions()) == 0
 
 
 @pytest.mark.asyncio

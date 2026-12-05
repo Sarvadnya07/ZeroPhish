@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -85,9 +86,12 @@ from repositories.factory import (
 )
 from tier_1.engine import analyze_tier1_server, sanitize_client_evidence
 from security.audit_logger import SecurityEventType, log_scan_audit, log_authz_denied
+from security.env import is_production_env, resolve_runtime_env
 from security.middleware import (
     InputValidator,
+    PinnedSSRFTransport,
     RequestSizeLimitMiddleware,
+    SSRFBlockedError,
     SecurityHeadersMiddleware,
 )
 try:
@@ -148,12 +152,12 @@ load_dotenv()
 @dataclass(frozen=True)
 class GatewayConfig:
     """Immutable configuration for the gateway."""
-    env: str = field(default_factory=lambda: os.getenv("ZEROPHISH_ENV", "development"))
+    env: str = field(default_factory=resolve_runtime_env)
     port: int = field(default_factory=lambda: int(os.getenv("GATEWAY_PORT", "8001")))
     tier3_timeout: int = field(default_factory=lambda: int(os.getenv("TIER3_TIMEOUT", "7")))
     scan_rate_limit: str = field(default_factory=lambda: os.getenv(
         "SCAN_RATE_LIMIT",
-        os.getenv("GATEWAY_SCAN_RATE_LIMIT", "20/minute" if os.getenv("ZEROPHISH_ENV") == "production" else "1200/minute"),
+        os.getenv("GATEWAY_SCAN_RATE_LIMIT", "20/minute" if is_production_env() else "1200/minute"),
     ))
     status_rate_limit: str = field(default_factory=lambda: os.getenv(
         "STATUS_RATE_LIMIT",
@@ -169,13 +173,18 @@ class GatewayConfig:
     circuit_window: float = field(default_factory=lambda: float(os.getenv("CIRCUIT_BREAKER_WINDOW", "60")))
 
     # CORS
-    allowed_origins: List[str] = field(default_factory=lambda: [
-        o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()
-    ] or [
-        "http://localhost:3000", "http://127.0.0.1:3000",
-        "http://localhost:8000", "http://127.0.0.1:8000",
-        "http://localhost:8001", "http://127.0.0.1:8001",
-    ])
+    allowed_origins: List[str] = field(default_factory=lambda: (
+        [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+        or (
+            []
+            if is_production_env()
+            else [
+                "http://localhost:3000", "http://127.0.0.1:3000",
+                "http://localhost:8000", "http://127.0.0.1:8000",
+                "http://localhost:8001", "http://127.0.0.1:8001",
+            ]
+        )
+    ))
     allow_origin_regex: Optional[str] = field(default_factory=lambda: os.getenv("ALLOW_ORIGIN_REGEX"))
 
     # API key
@@ -224,7 +233,22 @@ def _resolve_api_key() -> Optional[str]:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-import hashlib
+@dataclass(frozen=True)
+class GatewayIdentity:
+    """Authoritative caller identity resolved from API key or Clerk JWT."""
+    auth_type: str  # "api_key" | "user" | "dev_anonymous"
+    actor_id: Optional[str] = None
+    user_id: Optional[str] = None
+    role: Optional[str] = None
+    tenant_id: Optional[str] = None
+
+    @property
+    def is_admin(self) -> bool:
+        return self.auth_type == "api_key" or self.role == "admin"
+
+    @property
+    def is_analyst_or_above(self) -> bool:
+        return self.auth_type == "api_key" or self.role in ("admin", "analyst")
 
 
 def _get_correlation_id(request: Optional[Request] = None) -> str:
@@ -339,15 +363,15 @@ async def _record_scan_audit_event(
         logger.debug("Audit event %s successfully persisted (persistence_status=persisted)", audit_ev.event_id)
     except Exception as repo_err:
         logger.error(
-            "Audit event %s persistence failed (persistence_status=failed, event_type=%s, scan_id=%s): %s",
+            "Audit event %s persistence failed (persistence_status=failed, event_type=%s, scan_id=%s, error_type=%s)",
             audit_ev.event_id,
             ev_type_str,
             audit_ev.scan_id,
-            repo_err,
+            type(repo_err).__name__,
         )
         if fail_closed:
             raise AuditPersistenceError(
-                f"Failed to persist required scan audit event {ev_type_str} for scan {scan_id}: {repo_err}"
+                f"Failed to persist required scan audit event {ev_type_str} for scan {scan_id}"
             ) from repo_err
 
     return audit_ev
@@ -358,14 +382,12 @@ async def verify_api_key(
     api_key: str = Security(api_key_header),
 ) -> str:
     """
-    Verify API key.
+    Verify API key using constant-time comparison.
 
-    In production (ZEROPHISH_ENV == 'production'), an API key is mandatory. If unconfigured,
-    the gateway fails closed with HTTP 500.
-    In development/testing, if no API key is configured, requests are permitted.
+    In production, an API key is mandatory when using API-key-only verification;
+    if unconfigured, fails closed with HTTP 500.
     """
-    current_env = (os.getenv("ZEROPHISH_ENV") or os.getenv("ENV") or CONFIG.env or "development").strip().lower()
-    is_production = current_env == "production"
+    is_production = is_production_env()
     expected = _resolve_api_key()
 
     if is_production and not expected:
@@ -378,7 +400,7 @@ async def verify_api_key(
     if not expected:
         return api_key or ""
 
-    if not api_key or api_key != expected:
+    if not api_key or not hmac.compare_digest(api_key.encode("utf-8"), expected.encode("utf-8")):
         corr_id = _get_correlation_id(request)
         actor = _get_actor_id(api_key, request)
         tenant = _get_tenant_id(request)
@@ -413,6 +435,140 @@ async def verify_api_key(
     return api_key
 
 
+async def verify_gateway_caller(
+    request: Request,
+    api_key: Optional[str] = Security(api_key_header),
+) -> GatewayIdentity:
+    """
+    Authenticate a gateway caller via either:
+    1. X-API-Key header (service-to-service / operational key)
+    2. Clerk Bearer JWT or session cookie (frontend & Chrome extension users)
+
+    Production fails closed: unauthenticated access is always denied.
+    """
+    is_production = is_production_env()
+    expected = _resolve_api_key()
+
+    # 1. Explicit X-API-Key header supplied
+    if api_key is not None and api_key != "":
+        validated_key = await verify_api_key(request, api_key)
+        if expected:
+            return GatewayIdentity(
+                auth_type="api_key",
+                actor_id=_get_actor_id(validated_key, request),
+                role="admin",
+                tenant_id=_get_tenant_id(request),
+            )
+
+    # 2. Check for Clerk Bearer token or session cookie
+    if EXTENSIONS_AVAILABLE:
+        from auth.middleware import _extract_token, require_auth
+        from fastapi.security import HTTPAuthorizationCredentials
+
+        auth_header = request.headers.get("authorization")
+        bearer_creds = None
+        if auth_header and auth_header.lower().startswith("bearer "):
+            bearer_creds = HTTPAuthorizationCredentials(
+                scheme="Bearer", credentials=auth_header[7:].strip()
+            )
+        token, from_cookie = _extract_token(request, bearer_creds)
+        if token:
+            user = await require_auth(request, (token, from_cookie))
+            return GatewayIdentity(
+                auth_type="user",
+                actor_id=f"user:{user.id}",
+                user_id=user.id,
+                role=user.role.value,
+                tenant_id=_get_tenant_id(request),
+            )
+
+    # 3. Neither X-API-Key nor Clerk token was provided
+    if expected:
+        # Enforce API key failure semantics (403 + audit event)
+        await verify_api_key(request, "")
+
+    if is_production:
+        if not os.getenv("CLERK_JWT_KEY") and not expected:
+            logger.critical("FATAL: Neither API_KEY nor CLERK_JWT_KEY is configured in production.")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Server security misconfiguration: authentication must be configured in production.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+        )
+
+    return GatewayIdentity(
+        auth_type="dev_anonymous",
+        actor_id=None,
+        role=None,
+        tenant_id=_get_tenant_id(request),
+    )
+
+
+async def verify_operational_caller(
+    request: Request,
+    identity: GatewayIdentity = Depends(verify_gateway_caller),
+) -> GatewayIdentity:
+    """Restrict operational read endpoints (/metrics, /cache/stats, /gateway/circuit/status) to analyst/admin/API key."""
+    if identity.auth_type == "user" and not identity.is_analyst_or_above:
+        log_authz_denied(
+            user_id=identity.actor_id or "[unknown]",
+            resource=request.url.path,
+            action=request.method,
+            reason="requires_analyst_or_admin",
+            ip=get_remote_address(request),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Operational privileges required",
+        )
+    return identity
+
+
+async def verify_admin_caller(
+    request: Request,
+    identity: GatewayIdentity = Depends(verify_gateway_caller),
+) -> GatewayIdentity:
+    """Restrict mutating administrative endpoints (/cache/clear, /gateway/circuit/reset) to admin or API key."""
+    if identity.auth_type == "user" and not identity.is_admin:
+        log_authz_denied(
+            user_id=identity.actor_id or "[unknown]",
+            resource=request.url.path,
+            action=request.method,
+            reason="requires_admin",
+            ip=get_remote_address(request),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required",
+        )
+    return identity
+
+
+def _authorize_scan_access(scan_result: GatewayScanResponse, identity: GatewayIdentity, request: Request) -> None:
+    """Enforce object-level scan ownership for non-privileged users."""
+    if identity.auth_type == "user" and not identity.is_analyst_or_above:
+        if scan_result.owner_id != identity.actor_id:
+            log_authz_denied(
+                user_id=identity.actor_id or "[unknown]",
+                resource=request.url.path,
+                action=request.method,
+                reason="scan_ownership_mismatch",
+                ip=get_remote_address(request),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: you do not own this scan",
+            )
+    elif identity.auth_type == "dev_anonymous" and scan_result.owner_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required to access user-owned scan",
+        )
+
+
 # ---------- Lifespan & Background Tasks ----------
 _background_tasks: set[asyncio.Task] = set()
 
@@ -434,7 +590,7 @@ async def lifespan(app: FastAPI):
     logger.info("Tier 3 Timeout: %ds", CONFIG.tier3_timeout)
     logger.info("Environment: %s", CONFIG.env)
 
-    current_env = (os.getenv("ZEROPHISH_ENV") or os.getenv("ENV") or CONFIG.env or "development").strip().lower()
+    current_env = resolve_runtime_env(CONFIG.env)
     is_production = current_env == "production"
 
     # Fail closed in production if durable persistence is not configured
@@ -466,6 +622,10 @@ async def lifespan(app: FastAPI):
             raise RuntimeError(f"Security dependency rate limiter check failed in production: {_sec_lim_err}")
 
         logger.info("Verified Redis distributed rate limiter connectivity for all limiters during production startup.")
+
+        if EXTENSIONS_AVAILABLE:
+            from auth.clerk import ClerkTokenVerifier
+            ClerkTokenVerifier.validate_production_config()
 
     # Initialize cross-worker SSE Pub/Sub transport
     try:
@@ -556,6 +716,19 @@ async def lifespan(app: FastAPI):
     _sse_subscribers.clear()
     _sse_subscriber_overflows.clear()
 
+    # 7. Dispose database connection pool & shut down bounded DB thread pool
+    try:
+        from infrastructure.database import close_db
+        close_db()
+    except Exception as _db_close_err:
+        logger.warning("Error disposing database connection pool: %s", _db_close_err)
+
+    try:
+        from repositories.sql_repositories import shutdown_db_executor
+        shutdown_db_executor(wait=True)
+    except Exception as _exec_close_err:
+        logger.warning("Error shutting down DB thread pool: %s", _exec_close_err)
+
 # ---------- FastAPI App ----------
 app = FastAPI(
     title="ZeroPhish API Gateway",
@@ -568,7 +741,8 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CONFIG.allowed_origins,
-    allow_origin_regex=CONFIG.allow_origin_regex or r"^http://(localhost|127\.0\.0\.1):(3000|8000|8001)$",
+    allow_origin_regex=CONFIG.allow_origin_regex
+    or (None if is_production_env(CONFIG.env) else r"^http://(localhost|127\.0\.0\.1):(3000|8000|8001)$"),
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     allow_headers=["*"],
     allow_credentials=True,
@@ -610,7 +784,7 @@ def _create_gateway_limiter(redis_url: Optional[str] = None) -> Limiter:
     Redis fails closed (no silent local fallback). In local development or testing without a live
     Redis server, falls back to in-memory store so single-process local work remains functional.
     """
-    env = (os.getenv("ZEROPHISH_ENV") or os.getenv("ENV") or CONFIG.env or "development").strip().lower()
+    env = resolve_runtime_env(CONFIG.env)
     is_production = env == "production"
     target_url = redis_url or os.getenv("REDIS_URL")
 
@@ -1172,6 +1346,7 @@ async def _notify_live_dashboard(res: GatewayScanResponse, sender: str, subject:
 
     payload = {
         "scan_id": res.scan_id,
+        "owner_id": getattr(res, "owner_id", None),
         "complete": res.complete,
         "timestamp": ts_str,
         "sender": sender,
@@ -1222,7 +1397,7 @@ async def _notify_live_dashboard(res: GatewayScanResponse, sender: str, subject:
         subject,
     )
 
-    # Optional external webhook notification (skips local loopback; strictly validated against SSRF)
+    # Optional external webhook notification (skips local loopback; strictly validated against SSRF + DNS rebinding)
     live_url = os.getenv("LIVE_DASHBOARD_URL")
     if live_url and not any(h in live_url for h in ("localhost", "127.0.0.1", ":8000", ":8001")):
         try:
@@ -1230,13 +1405,14 @@ async def _notify_live_dashboard(res: GatewayScanResponse, sender: str, subject:
             if is_safe_url(live_url, allow_http=False):
                 import httpx
                 payload_bytes = json.dumps(payload, default=str).encode("utf-8")
-                async with httpx.AsyncClient(timeout=2.0, follow_redirects=False) as client:
+                transport = PinnedSSRFTransport(allow_http=False)
+                async with httpx.AsyncClient(timeout=2.0, follow_redirects=False, trust_env=False, transport=transport) as client:
                     await client.post(
                         live_url,
                         content=payload_bytes,
                         headers={"Content-Type": "application/json"},
                     )
-        except (httpx.HTTPError, OSError, TimeoutError, ValueError, TypeError) as e:
+        except (SSRFBlockedError, httpx.HTTPError, OSError, TimeoutError, ValueError, TypeError) as e:
             logger.debug("External dashboard notification failed: %s", e)
 
 # ---------- Tier 2 Execution ----------
@@ -1562,6 +1738,10 @@ async def _finalize_tier3(
             unhandled_err,
             exc_info=True,
         )
+        await _mark_scan_terminal_failed(
+            scan_id,
+            reason=f"Unexpected background finalizer error: {type(unhandled_err).__name__}",
+        )
         try:
             await _record_scan_audit_event(
                 event_type=SecurityEventType.SCAN_FAILED,
@@ -1582,6 +1762,83 @@ async def _finalize_tier3(
         scan_started_at.pop(scan_id, None)
 
 
+async def _mark_scan_terminal_failed(scan_id: str, reason: str) -> Optional[GatewayScanResponse]:
+    """Transition an incomplete scan to terminal FAILED state so no scan stays permanently PROCESSING."""
+    try:
+        scan_repo = get_scan_result_repository()
+        async with scan_results_lock:
+            existing = await scan_repo.get(scan_id)
+            if existing is None or existing.complete:
+                return existing
+            terminal = existing.model_copy(
+                update={
+                    "complete": True,
+                    "tier3_status": TierStatus.FAILED,
+                    "final_score": existing.final_score if existing.final_score is not None else existing.partial_score,
+                    "combined_evidence": list(existing.combined_evidence or []) + [f"[Terminal Failure] {reason}"],
+                }
+            )
+            await scan_repo.save(scan_id, terminal)
+            return terminal
+    except Exception as exc:
+        logger.error("Failed to mark scan %s terminal FAILED: %s", scan_id, exc)
+        return None
+
+
+async def _recover_stale_scan(
+    scan_id: str,
+    result: GatewayScanResponse,
+    request: Request,
+) -> GatewayScanResponse:
+    """Recover a scan stuck in PROCESSING beyond stale threshold (e.g., worker crash/restart)."""
+    if result.complete or result.tier3_status != TierStatus.PROCESSING:
+        return result
+    if scan_id in scan_started_at:
+        return result
+
+    ts = getattr(result, "timestamp", None)
+    if not ts:
+        return result
+
+    try:
+        if isinstance(ts, str):
+            ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        age_sec = (datetime.now(timezone.utc) - ts).total_seconds()
+    except Exception:
+        return result
+
+    stale_threshold_sec = max(int(CONFIG.tier3_timeout) * 3, 60)
+    if age_sec <= stale_threshold_sec:
+        return result
+
+    recovered = await _mark_scan_terminal_failed(
+        scan_id,
+        reason="Stale PROCESSING scan recovered as terminal FAILED after worker timeout",
+    )
+    if recovered is not None:
+        try:
+            await _record_scan_audit_event(
+                event_type=SecurityEventType.SCAN_FAILED,
+                scan_id=scan_id,
+                correlation_id=getattr(request.state, "correlation_id", None),
+                actor_id=recovered.owner_id,
+                previous_state="PROCESSING",
+                new_state="FAILED",
+                verdict=recovered.verdict.value if hasattr(recovered.verdict, "value") else str(recovered.verdict),
+                score=recovered.final_score,
+                error_category="STALE_PROCESSING_RECOVERED",
+                provenance=WORKER_ID,
+                details={"age_seconds": round(age_sec, 1), "threshold_seconds": stale_threshold_sec},
+                level=logging.WARNING,
+            )
+        except Exception as audit_err:
+            logger.warning("Failed to audit stale recovery for scan %s: %s", scan_id, audit_err)
+        return recovered
+    return result
+
+
 # ---------- Endpoints ----------
 @app.post("/api/v1/scan", response_model=GatewayScanResponse)
 @app.post("/scan", response_model=GatewayScanResponse)
@@ -1591,7 +1848,7 @@ async def gateway_scan(
     request: Request,
     scan_request: GatewayScanRequest,
     background_tasks: BackgroundTasks,
-    api_key: str = Depends(verify_api_key),
+    identity: GatewayIdentity = Depends(verify_gateway_caller),
 ) -> GatewayScanResponse:
     """
     Submit an email for full 3‑tier phishing analysis.
@@ -1605,8 +1862,8 @@ async def gateway_scan(
     """
     # 1. Input validation
     corr_id = _get_correlation_id(request)
-    actor_id = _get_actor_id(api_key, request)
-    tenant_id = _get_tenant_id(request)
+    actor_id = identity.actor_id or _get_actor_id(None, request)
+    tenant_id = identity.tenant_id
 
     valid, errors = InputValidator.validate_scan_request(
         sender=scan_request.sender,
@@ -1649,6 +1906,7 @@ async def gateway_scan(
             total_ms = (time.perf_counter() - scan_started_at.pop(scan_id, time.perf_counter())) * 1000
             cached_res = cached_res.model_copy(update={
                 "scan_id": scan_id,
+                "owner_id": identity.actor_id,
                 "timestamp": datetime.now(timezone.utc),
                 "total_execution_time_ms": round(total_ms, 2),
             })
@@ -1656,8 +1914,7 @@ async def gateway_scan(
             async with scan_results_lock:
                 await scan_repo.save(scan_id, cached_res)
 
-            current_env = (os.getenv("ZEROPHISH_ENV") or os.getenv("ENV") or CONFIG.env or "development").strip().lower()
-            is_production = current_env == "production"
+            is_production = is_production_env(CONFIG.env)
             try:
                 await _record_scan_audit_event(
                     event_type=SecurityEventType.SCAN_CACHE_HIT,
@@ -1677,6 +1934,12 @@ async def gateway_scan(
                 )
             except AuditPersistenceError as ape:
                 logger.critical("Aborting cached scan %s: durable audit trail persistence failed in production: %s", scan_id, ape)
+                try:
+                    async with scan_results_lock:
+                        await scan_repo.delete(scan_id)
+                except Exception as del_err:
+                    logger.warning("Failed to rollback cached scan %s after audit failure: %s", scan_id, del_err)
+                    await _mark_scan_terminal_failed(scan_id, reason="Audit failure rollback fallback")
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Security audit logging failure: cannot persist required scan audit trail",
@@ -1765,6 +2028,7 @@ async def gateway_scan(
 
     response = GatewayScanResponse(
         scan_id=scan_id,
+        owner_id=identity.actor_id,
         timestamp=datetime.now(timezone.utc),
         partial_score=partial_score,
         final_score=None,
@@ -1791,8 +2055,7 @@ async def gateway_scan(
         await scan_repo.save(scan_id, response)
 
     # Record durable SCAN_ACCEPTED audit event
-    current_env = (os.getenv("ZEROPHISH_ENV") or os.getenv("ENV") or CONFIG.env or "development").strip().lower()
-    is_production = current_env == "production"
+    is_production = is_production_env(CONFIG.env)
 
     try:
         await _record_scan_audit_event(
@@ -1818,6 +2081,12 @@ async def gateway_scan(
     except AuditPersistenceError as ape:
         logger.critical("Aborting scan %s: durable audit trail persistence failed in production: %s", scan_id, ape)
         scan_started_at.pop(scan_id, None)
+        try:
+            async with scan_results_lock:
+                await scan_repo.delete(scan_id)
+        except Exception as del_err:
+            logger.warning("Failed to rollback scan %s after audit failure: %s", scan_id, del_err)
+            await _mark_scan_terminal_failed(scan_id, reason="Audit failure rollback fallback")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Security audit logging failure: cannot persist required scan audit trail",
@@ -1868,7 +2137,7 @@ async def gateway_scan(
 
 # ---------- Cache Endpoints ----------
 @app.get("/cache/stats")
-async def gateway_cache_stats() -> dict:
+async def gateway_cache_stats(identity: GatewayIdentity = Depends(verify_operational_caller)) -> dict:
     """Return cache statistics from the active cache backend."""
     cache = get_cache_backend()
     if hasattr(cache, "get_stats"):
@@ -1876,8 +2145,8 @@ async def gateway_cache_stats() -> dict:
     return {"status": "connected", "backend": "in_memory"}
 
 @app.delete("/cache/clear")
-async def gateway_cache_clear(api_key: str = Depends(verify_api_key)) -> dict:
-    """Clear all cached scan results. Mutating: requires the API key when configured."""
+async def gateway_cache_clear(identity: GatewayIdentity = Depends(verify_admin_caller)) -> dict:
+    """Clear all cached scan results. Mutating: requires administrator or API key."""
     cache = get_cache_backend()
     if hasattr(cache, "clear_prefix"):
         deleted = await cache.clear_prefix("scan:")
@@ -1892,7 +2161,7 @@ async def gateway_cache_clear(api_key: str = Depends(verify_api_key)) -> dict:
 async def gateway_status(
     request: Request,
     scan_id: str,
-    api_key: str = Depends(verify_api_key),
+    identity: GatewayIdentity = Depends(verify_gateway_caller),
 ) -> ScanStatusResponse:
     """Poll scan status. Returns final result when complete."""
     scan_repo = get_scan_result_repository()
@@ -1901,6 +2170,8 @@ async def gateway_status(
 
     if result is None:
         raise HTTPException(status_code=404, detail=f"Unknown scan_id: {scan_id}")
+    _authorize_scan_access(result, identity, request)
+    result = await _recover_stale_scan(scan_id, result, request)
 
     estimated_completion_ms = None
     if not result.complete:
@@ -1940,7 +2211,7 @@ async def gateway_status(
 async def gateway_result(
     request: Request,
     scan_id: str,
-    api_key: str = Depends(verify_api_key),
+    identity: GatewayIdentity = Depends(verify_gateway_caller),
 ) -> GatewayScanResponse:
     """Retrieve the full scan result (must be complete)."""
     scan_repo = get_scan_result_repository()
@@ -1948,6 +2219,8 @@ async def gateway_result(
         result = await scan_repo.get(scan_id)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Unknown scan_id: {scan_id}")
+    _authorize_scan_access(result, identity, request)
+    result = await _recover_stale_scan(scan_id, result, request)
     if result.complete:
         scan_started_at.pop(scan_id, None)
     return result
@@ -1959,7 +2232,7 @@ async def gateway_scan_audit(
     request: Request,
     scan_id: str,
     limit: int = Query(default=50, ge=1, le=100),
-    api_key: str = Depends(verify_api_key),
+    identity: GatewayIdentity = Depends(verify_gateway_caller),
 ) -> List[ScanAuditEvent]:
     """Retrieve bounded durable audit trail events for a given scan_id."""
     scan_repo = get_scan_result_repository()
@@ -1967,6 +2240,7 @@ async def gateway_scan_audit(
         scan_exists = await scan_repo.get(scan_id)
     if scan_exists is None:
         raise HTTPException(status_code=404, detail=f"Unknown scan_id: {scan_id}")
+    _authorize_scan_access(scan_exists, identity, request)
 
     audit_repo = get_scan_audit_repository()
     return await audit_repo.list_events(scan_id=scan_id, limit=limit)
@@ -1983,7 +2257,7 @@ async def gateway_health() -> dict:
         total_scans = await scan_repo.count()
         pending_scans = await scan_repo.count_pending()
 
-    current_env = (os.getenv("ZEROPHISH_ENV") or os.getenv("ENV") or CONFIG.env or "development").strip().lower()
+    current_env = resolve_runtime_env(CONFIG.env)
     return {
         "status": "healthy",
         "service": "ZeroPhish API Gateway",
@@ -2001,7 +2275,7 @@ async def gateway_health() -> dict:
         "sse": {
             "active_subscribers": len(_sse_subscribers),
             "pubsub_active": _sse_pubsub_active,
-            "worker_id": WORKER_ID,
+            **({"worker_id": WORKER_ID} if current_env != "production" else {}),
             **sse_metrics,
         },
         "rate_limiting": {
@@ -2020,7 +2294,7 @@ async def gateway_health() -> dict:
 @app.get("/gateway/ready")
 async def gateway_readiness(response: Response) -> dict:
     """Active readiness probe for orchestration and load balancers."""
-    current_env = (os.getenv("ZEROPHISH_ENV") or os.getenv("ENV") or CONFIG.env or "development").strip().lower()
+    current_env = resolve_runtime_env(CONFIG.env)
     is_prod = current_env == "production"
 
     dependencies = {
@@ -2113,15 +2387,14 @@ async def gateway_readiness(response: Response) -> dict:
 
 # ---------- Circuit Breaker Management ----------
 @app.get("/gateway/circuit/status")
-async def gateway_circuit_status() -> dict:
+async def gateway_circuit_status(identity: GatewayIdentity = Depends(verify_operational_caller)) -> dict:
     if not tier3_circuit_breaker:
         return {"enabled": False, "status": "disabled"}
     return {"enabled": True, **tier3_circuit_breaker.get_status()}
 
-@app.get("/gateway/circuit/reset")
 @app.post("/gateway/circuit/reset")
-async def gateway_circuit_reset(api_key: str = Depends(verify_api_key)) -> dict:
-    """Reset the Tier 3 circuit breaker. Mutating: requires the API key when configured."""
+async def gateway_circuit_reset(identity: GatewayIdentity = Depends(verify_admin_caller)) -> dict:
+    """Reset the Tier 3 circuit breaker. Mutating: requires administrator or API key."""
     if not tier3_circuit_breaker:
         return {"enabled": False, "status": "disabled"}
     tier3_circuit_breaker.reset()
@@ -2129,14 +2402,27 @@ async def gateway_circuit_reset(api_key: str = Depends(verify_api_key)) -> dict:
 
 # ---------- Metrics ----------
 @app.get("/metrics")
-async def gateway_metrics() -> Response:
+async def gateway_metrics(identity: GatewayIdentity = Depends(verify_operational_caller)) -> Response:
     """Prometheus exposition format telemetry endpoint."""
     return get_metrics_response()
 
 # ---------- SSE Streaming ----------
+def _can_view_sse_payload(item: Any, ident: GatewayIdentity) -> bool:
+    """Scope SSE / tier1 telemetry for non-privileged Clerk users to their own scans."""
+    if ident.auth_type != "user" or ident.is_analyst_or_above:
+        return True
+    if isinstance(item, dict):
+        return item.get("owner_id") == ident.actor_id
+    return getattr(item, "owner_id", None) == ident.actor_id
+
+
 @app.get("/tier1/latest")
-async def get_latest_tier1_scan() -> Optional[Dict[str, Any]]:
-    """Return the most recent scan report for dashboard refresh."""
+async def get_latest_tier1_scan(identity: GatewayIdentity = Depends(verify_gateway_caller)) -> Optional[Dict[str, Any]]:
+    """Return the most recent scan report for dashboard refresh (ownership-scoped for users)."""
+    if _latest_tier1_report is None:
+        return None
+    if not _can_view_sse_payload(_latest_tier1_report, identity):
+        return None
     return _latest_tier1_report
 
 @app.post("/tier1/report")
@@ -2144,7 +2430,7 @@ async def get_latest_tier1_scan() -> Optional[Dict[str, Any]]:
 async def receive_tier1_report(
     request: Request,
     report: Tier1ReportPayload,
-    api_key: str = Depends(verify_api_key),
+    identity: GatewayIdentity = Depends(verify_gateway_caller),
 ) -> Dict[str, Any]:
     """
     Receive scan report from Chrome Extension or internal pipeline.
@@ -2153,14 +2439,16 @@ async def receive_tier1_report(
     optional) so a malformed extension report can never 400-reject the live
     dashboard update path; downstream consumers read it as a dict.
 
-    This endpoint mutates the dashboard's live feed, so it carries the same API
-    key dependency as every other mutating route. The consumed payload is always
-    tagged `client_advisory` and is never treated as server-authoritative.
+    This endpoint mutates the dashboard's live feed, so it carries the same
+    caller authentication dependency as every other mutating route. The consumed
+    payload is always tagged `client_advisory` and is never treated as server-authoritative.
     """
     payload = report.model_dump(exclude_none=True, exclude_unset=False)
     # Trust boundary enforcement: Tag unverified client reports as client_advisory
     if payload and payload.get("source") != "server_verified":
         payload["source"] = "client_advisory"
+    if identity.actor_id:
+        payload["owner_id"] = identity.actor_id
 
     global _latest_tier1_report
     _latest_tier1_report = payload
@@ -2170,15 +2458,18 @@ async def receive_tier1_report(
     return {"status": "success", "message": "Report received"}
 
 @app.get("/tier1/stream")
-async def stream_tier1_scans(request: Request) -> StreamingResponse:
-    """Server‑Sent Events stream for real‑time frontend scan updates."""
+async def stream_tier1_scans(
+    request: Request,
+    identity: GatewayIdentity = Depends(verify_gateway_caller),
+) -> StreamingResponse:
+    """Server‑Sent Events stream for real‑time frontend scan updates (authenticated and ownership-scoped)."""
     sub_id = str(uuid.uuid4())
     q: asyncio.Queue = asyncio.Queue(maxsize=50)
     _sse_subscribers[sub_id] = q
 
     async def event_generator():
         yield f"event: ping\ndata: {json.dumps({'status': 'connected'})}\n\n"
-        if _latest_tier1_report:
+        if _latest_tier1_report and _can_view_sse_payload(_latest_tier1_report, identity):
             yield f"data: {json.dumps(_latest_tier1_report, default=str)}\n\n"
 
         while True:
@@ -2187,10 +2478,21 @@ async def stream_tier1_scans(request: Request) -> StreamingResponse:
             try:
                 item = await asyncio.wait_for(q.get(), timeout=10.0)
                 if isinstance(item, str):
+                    try:
+                        parsed = json.loads(item)
+                    except Exception:
+                        parsed = None
+                    if parsed is not None and not _can_view_sse_payload(parsed, identity):
+                        continue
                     yield f"data: {item}\n\n"
                 elif hasattr(item, "model_dump"):
-                    yield f"data: {json.dumps(item.model_dump(exclude_none=True), default=str)}\n\n"
+                    dumped = item.model_dump(exclude_none=True)
+                    if not _can_view_sse_payload(dumped, identity):
+                        continue
+                    yield f"data: {json.dumps(dumped, default=str)}\n\n"
                 else:
+                    if not _can_view_sse_payload(item, identity):
+                        continue
                     yield f"data: {json.dumps(item, default=str)}\n\n"
             except asyncio.TimeoutError:
                 yield f"event: ping\ndata: {json.dumps({'status': 'alive'})}\n\n"

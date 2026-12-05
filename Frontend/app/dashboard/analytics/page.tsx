@@ -38,6 +38,8 @@ export default function AnalyticsPage() {
   const [fpList, setFpList] = useState<any[]>([]);
   const [tab, setTab] = useState<"overview"|"heatmap"|"feed"|"model"|"fp">("overview");
   const [loading, setLoading] = useState(true);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [fpError, setFpError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -254,6 +256,11 @@ export default function AnalyticsPage() {
       ) : tab === "fp" ? (
         <div className="space-y-3">
           <p className="text-sm text-zinc-400">Pending analyst review of flagged false positives.</p>
+          {fpError && (
+            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
+              {fpError}
+            </div>
+          )}
           {fpList.length === 0 ? (
             <div className="text-center py-12 text-zinc-500 text-sm">No pending false-positive reports.</div>
           ) : (
@@ -266,10 +273,25 @@ export default function AnalyticsPage() {
                     <div className="text-xs text-zinc-600 mt-1">Original: {fp.original_verdict} ({fp.original_score})</div>
                   </div>
                   <div className="flex gap-2">
-                    <button onClick={() => {
-                      api.analytics.fpList(token!);
-                    }} className="px-3 py-1.5 text-xs rounded-lg bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/30">
-                      Mark Reviewed
+                    <button
+                      disabled={reviewingId === fp.id}
+                      onClick={async () => {
+                        if (!token) return;
+                        setFpError(null);
+                        setReviewingId(fp.id);
+                        try {
+                          await api.analytics.fpReview(fp.id, "Reviewed and confirmed safe", token);
+                          setFpList(prev => prev.filter(item => item.id !== fp.id));
+                          api.analytics.modelMetrics(token).then(setMetrics).catch(() => {});
+                        } catch (err: any) {
+                          setFpError(err?.message || "Failed to review false-positive report");
+                        } finally {
+                          setReviewingId(null);
+                        }
+                      }}
+                      className="px-3 py-1.5 text-xs rounded-lg bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/30 disabled:opacity-50"
+                    >
+                      {reviewingId === fp.id ? "Reviewing…" : "Mark Reviewed"}
                     </button>
                   </div>
                 </div>

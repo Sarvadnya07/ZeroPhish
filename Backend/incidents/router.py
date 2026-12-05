@@ -47,16 +47,18 @@ async def create_incident(
 ) -> Incident:
     """Create a new incident ticket. Any authenticated user can report an incident."""
     try:
-        incident = IncidentService.create(data, reporter_id=current_user.id)
+        incident = await IncidentService.create(data, reporter_id=current_user.id)
         clean_inc_id = str(incident.id).replace("\n", "").replace("\r", "")
         clean_user_id = str(current_user.id).replace("\n", "").replace("\r", "")
         logger.info("Incident created: %s by user %s", clean_inc_id, clean_user_id)
         # Fire webhook asynchronously (fire-and-forget)
         await WebhookService.fire(WebhookEventType.INCIDENT_CREATED, incident.model_dump())
         return incident
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except Exception as e:
+    except Exception:
         clean_user_id = str(current_user.id).replace("\n", "").replace("\r", "")
         logger.exception("Failed to create incident for user %s", clean_user_id)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Incident creation failed")
@@ -71,10 +73,12 @@ async def create_incident(
 async def list_incidents(
     current_user: Annotated[User, Depends(require_auth)],
     status_filter: Annotated[Optional[IncidentStatus], Query(description="Filter by status")] = None,
+    status_param: Annotated[Optional[IncidentStatus], Query(alias="status", description="Filter by status alias")] = None,
     severity: Annotated[Optional[IncidentSeverity], Query(description="Filter by severity")] = None,
     mine: Annotated[bool, Query(description="If true, return only incidents reported by the current user")] = False,
 ) -> List[Incident]:
     """List incidents with optional filters."""
+    resolved_status = status_filter or status_param
     reporter_id = current_user.id if mine else None
 
     # Regular users can only see their own incidents
@@ -82,8 +86,8 @@ async def list_incidents(
         reporter_id = current_user.id
 
     try:
-        return IncidentService.list_all(
-            status=status_filter,
+        return await IncidentService.list_all(
+            status=resolved_status,
             severity=severity,
             reporter_id=reporter_id,
         )
@@ -102,7 +106,7 @@ async def list_incidents(
 async def incident_stats(_: Annotated[User, Depends(require_analyst)]) -> dict:
     """Return summary statistics (counts by status, severity, etc.)."""
     try:
-        return IncidentService.stats()
+        return await IncidentService.stats()
     except Exception as e:
         logger.exception("Failed to fetch incident stats")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to fetch statistics")
@@ -118,7 +122,7 @@ async def get_incident(
     current_user: Annotated[User, Depends(require_auth)],
 ) -> Incident:
     """Retrieve a single incident. Users can only see their own."""
-    inc = IncidentService.get(incident_id)
+    inc = await IncidentService.get(incident_id)
     if not inc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
@@ -141,7 +145,7 @@ async def update_incident(
 ) -> Incident:
     """Update an incident's fields (status, severity, assignee, etc.)."""
     try:
-        inc = IncidentService.update(incident_id, update)
+        inc = await IncidentService.update(incident_id, update)
         if not inc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
@@ -154,9 +158,11 @@ async def update_incident(
             await WebhookService.fire(WebhookEventType.FALSE_POSITIVE_FLAGGED, inc.model_dump())
 
         return inc
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except Exception as e:
+    except Exception:
         clean_inc_id = str(incident_id).replace("\n", "").replace("\r", "")
         logger.exception("Failed to update incident %s", clean_inc_id)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Update failed")
@@ -173,7 +179,7 @@ async def add_comment(
     current_user: Annotated[User, Depends(require_auth)],
 ) -> Incident:
     """Add a comment to an incident. Users can comment on their own incidents."""
-    inc = IncidentService.get(incident_id)
+    inc = await IncidentService.get(incident_id)
     if not inc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
@@ -181,7 +187,7 @@ async def add_comment(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
 
     try:
-        updated = IncidentService.add_comment(
+        updated = await IncidentService.add_comment(
             incident_id,
             body,
             author_id=current_user.id,
@@ -193,9 +199,11 @@ async def add_comment(
         clean_user_id = str(current_user.id).replace("\n", "").replace("\r", "")
         logger.info("Comment added to incident %s by user %s", clean_inc_id, clean_user_id)
         return updated
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except Exception as e:
+    except Exception:
         clean_inc_id = str(incident_id).replace("\n", "").replace("\r", "")
         logger.exception("Failed to add comment to incident %s", clean_inc_id)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to add comment")
@@ -213,11 +221,13 @@ async def delete_incident(
 ) -> None:
     """Delete an incident permanently (analyst+ only)."""
     try:
-        if not IncidentService.delete(incident_id):
+        if not await IncidentService.delete(incident_id):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
         clean_inc_id = str(incident_id).replace("\n", "").replace("\r", "")
         logger.info("Incident %s deleted", clean_inc_id)
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception:
         clean_inc_id = str(incident_id).replace("\n", "").replace("\r", "")
         logger.exception("Failed to delete incident %s", clean_inc_id)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Deletion failed")

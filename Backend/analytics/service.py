@@ -10,7 +10,6 @@ validation, and provides a clean interface for the API layer.
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import time
 import uuid
@@ -93,9 +92,7 @@ class AnalyticsService:
 
         repo = get_analytics_repository()
         try:
-            res = repo.record_scan_event(event)
-            if inspect.isawaitable(res):
-                await asyncio.wait_for(res, timeout=3.0)
+            await asyncio.wait_for(repo.record_scan_event(event), timeout=3.0)
         except asyncio.TimeoutError:
             clean_scan_id = str(scan_id).replace("\n", "").replace("\r", "")
             logger.warning("record_scan_event timed out for scan_id=%s", clean_scan_id)
@@ -110,21 +107,13 @@ class AnalyticsService:
         """Get high-level dashboard metrics for the current day/week with timeout protection."""
         try:
             repo = get_analytics_repository()
-            res = repo.get_dashboard_summary()
-            if inspect.isawaitable(res):
-                summary = await asyncio.wait_for(res, timeout=10.0)
-            else:
-                summary = res
+            summary = await asyncio.wait_for(repo.get_dashboard_summary(), timeout=10.0)
 
             # Inject open incidents count from the incidents service
             try:
                 from incidents.service import IncidentService
 
-                raw_stats = IncidentService.stats()
-                if inspect.isawaitable(raw_stats):
-                    inc_stats = await asyncio.wait_for(raw_stats, timeout=5.0)
-                else:
-                    inc_stats = raw_stats
+                inc_stats = await asyncio.wait_for(IncidentService.stats(), timeout=5.0)
                 summary.open_incidents = inc_stats.get("open", 0)
             except asyncio.TimeoutError:
                 logger.warning("IncidentService timed out; open_incidents remains default")
@@ -176,10 +165,7 @@ class AnalyticsService:
         """Get aggregated threat data by hour/day for the past week with timeout."""
         try:
             repo = get_analytics_repository()
-            res = repo.get_threat_heatmap()
-            if inspect.isawaitable(res):
-                return await asyncio.wait_for(res, timeout=10.0)
-            return res
+            return await asyncio.wait_for(repo.get_threat_heatmap(), timeout=10.0)
         except asyncio.TimeoutError:
             logger.error("threat_heatmap operation timed out")
             # Return default empty heatmap
@@ -209,10 +195,7 @@ class AnalyticsService:
 
         try:
             repo = get_analytics_repository()
-            res = repo.get_threat_feed(limit=limit)
-            if inspect.isawaitable(res):
-                return await asyncio.wait_for(res, timeout=10.0)
-            return res
+            return await asyncio.wait_for(repo.get_threat_feed(limit=limit), timeout=10.0)
         except asyncio.TimeoutError:
             logger.error("threat_feed operation timed out")
             return []
@@ -226,10 +209,7 @@ class AnalyticsService:
         """Get the latest ML model performance metrics with timeout."""
         try:
             repo = get_analytics_repository()
-            res = repo.get_model_metrics()
-            if inspect.isawaitable(res):
-                return await asyncio.wait_for(res, timeout=5.0)
-            return res
+            return await asyncio.wait_for(repo.get_model_metrics(), timeout=5.0)
         except asyncio.TimeoutError:
             logger.error("model_metrics operation timed out")
             return ModelMetrics(
@@ -264,9 +244,10 @@ class AnalyticsService:
         """Increment the model's false-positive and false-negative counts with timeout."""
         try:
             repo = get_analytics_repository()
-            res = repo.update_model_metrics(fp_delta=fp_delta, fn_delta=fn_delta)
-            if inspect.isawaitable(res):
-                await asyncio.wait_for(res, timeout=5.0)
+            await asyncio.wait_for(
+                repo.update_model_metrics(fp_delta=fp_delta, fn_delta=fn_delta),
+                timeout=5.0,
+            )
         except asyncio.TimeoutError:
             logger.warning("update_model_metrics timed out")
         except Exception as e:
@@ -308,10 +289,7 @@ class AnalyticsService:
 
         try:
             repo = get_analytics_repository()
-            res = repo.save_false_positive(fp)
-            if inspect.isawaitable(res):
-                return await asyncio.wait_for(res, timeout=5.0)
-            return res
+            return await asyncio.wait_for(repo.save_false_positive(fp), timeout=5.0)
         except asyncio.TimeoutError:
             clean_scan_id = str(scan_id).replace("\n", "").replace("\r", "")
             logger.error("report_false_positive timed out for scan_id=%s", clean_scan_id)
@@ -325,10 +303,7 @@ class AnalyticsService:
         """List false-positive reports with timeout."""
         try:
             repo = get_analytics_repository()
-            res = repo.list_false_positives(reviewed=reviewed)
-            if inspect.isawaitable(res):
-                return await asyncio.wait_for(res, timeout=5.0)
-            return res
+            return await asyncio.wait_for(repo.list_false_positives(reviewed=reviewed), timeout=5.0)
         except asyncio.TimeoutError:
             logger.warning("list_false_positives timed out")
             return []
@@ -348,10 +323,10 @@ class AnalyticsService:
 
         try:
             repo = get_analytics_repository()
-            res = repo.review_false_positive(fp_id, reviewer_id, resolution)
-            if inspect.isawaitable(res):
-                return await asyncio.wait_for(res, timeout=5.0)
-            return res
+            return await asyncio.wait_for(
+                repo.review_false_positive(fp_id, reviewer_id, resolution),
+                timeout=5.0,
+            )
         except asyncio.TimeoutError:
             clean_fp_id = str(fp_id).replace("\n", "").replace("\r", "")
             logger.error("review_false_positive timed out for fp_id=%s", clean_fp_id)
@@ -384,10 +359,7 @@ class AnalyticsService:
 
         try:
             repo = get_analytics_repository()
-            res = repo.save_policy_rule(rule)
-            if inspect.isawaitable(res):
-                return await asyncio.wait_for(res, timeout=5.0)
-            return res
+            return await asyncio.wait_for(repo.save_policy_rule(rule), timeout=5.0)
         except asyncio.TimeoutError:
             logger.warning("create_policy timed out")
             return rule  # Return the rule even if save times out
@@ -400,10 +372,7 @@ class AnalyticsService:
         """List all policy rules with timeout."""
         try:
             repo = get_analytics_repository()
-            res = repo.list_policy_rules()
-            if inspect.isawaitable(res):
-                return await asyncio.wait_for(res, timeout=5.0)
-            return res
+            return await asyncio.wait_for(repo.list_policy_rules(), timeout=5.0)
         except asyncio.TimeoutError:
             logger.warning("list_policies timed out")
             return []
@@ -418,11 +387,7 @@ class AnalyticsService:
             return False
         try:
             repo = get_analytics_repository()
-            res = repo.delete_policy_rule(rule_id)
-            if inspect.isawaitable(res):
-                result = await asyncio.wait_for(res, timeout=5.0)
-            else:
-                result = res
+            result = await asyncio.wait_for(repo.delete_policy_rule(rule_id), timeout=5.0)
             return result if isinstance(result, bool) else False
         except asyncio.TimeoutError:
             clean_rule_id = str(rule_id).replace("\n", "").replace("\r", "")
@@ -448,11 +413,7 @@ class AnalyticsService:
 
         try:
             repo = get_analytics_repository()
-            res = repo.get_scan_events(limit=limit * 5)  # Request only what we might need
-            if inspect.isawaitable(res):
-                all_events = await asyncio.wait_for(res, timeout=5.0)
-            else:
-                all_events = res
+            all_events = await asyncio.wait_for(repo.get_scan_events(limit=limit * 5), timeout=5.0)
             
             # Filter and sort with early exit
             user_events = []
@@ -480,11 +441,7 @@ class AnalyticsService:
 
         try:
             repo = get_analytics_repository()
-            res = repo.get_scan_events(limit=1000)  # Limit to prevent loading entire dataset
-            if inspect.isawaitable(res):
-                all_events = await asyncio.wait_for(res, timeout=5.0)
-            else:
-                all_events = res
+            all_events = await asyncio.wait_for(repo.get_scan_events(limit=1000), timeout=5.0)
             
             # Calculate average in single pass
             total_score = 0.0

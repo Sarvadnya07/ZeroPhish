@@ -177,22 +177,21 @@ class AuthService:
             raise ValueError("user_id is required")
 
         repo = cls._get_repository()
-        user_db = await repo.get_by_id(user_id)
-        if not user_db:
+        existing = await repo.get_by_id(user_id)
+        if not existing:
             return None
 
-        if update.full_name is not None:
-            user_db.full_name = update.full_name.strip()
-        if update.role is not None:
-            user_db.role = update.role
-        if update.status is not None:
-            user_db.status = update.status
-
-        await repo.update(user_id, update)
-        await repo.save(user_db)
+        old_role = existing.role
+        sanitized_update = UserUpdate(
+            full_name=update.full_name.strip() if update.full_name is not None else None,
+            role=update.role,
+            status=update.status,
+        )
+        updated_db = await repo.update(user_id, sanitized_update)
+        if not updated_db:
+            return None
 
         # If we're downgrading an admin, log it
-        old_role = user_db.role
         if update.role is not None and old_role == UserRole.ADMIN and update.role != UserRole.ADMIN:
             clean_user_id = str(user_id).replace("\n", "").replace("\r", "")
             clean_role = str(update.role.value).replace("\n", "").replace("\r", "")
@@ -202,7 +201,7 @@ class AuthService:
                 user_id=user_id,
                 details={"new_role": update.role.value},
             )
-        return cls._to_model(user_db)
+        return cls._to_model(updated_db)
 
     @classmethod
     async def list_users(cls, role: Optional[UserRole] = None) -> List[User]:

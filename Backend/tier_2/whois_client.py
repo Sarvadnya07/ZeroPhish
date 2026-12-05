@@ -29,15 +29,21 @@ from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_excep
 
 logger = logging.getLogger(__name__)
 
-# SSRF helper import with robust fallbacks
+# SSRF helper import with fail-closed fallback
 try:
-    from security.middleware import is_safe_url
+    from security.middleware import PinnedSSRFTransport, SSRFBlockedError, is_safe_url
 except ImportError:
     try:
-        from Backend.security.middleware import is_safe_url
+        from Backend.security.middleware import PinnedSSRFTransport, SSRFBlockedError, is_safe_url
     except ImportError:
+        PinnedSSRFTransport = None  # type: ignore[misc,assignment]
+
+        class SSRFBlockedError(Exception):  # type: ignore[no-redef]
+            pass
+
         def is_safe_url(url: str, allow_http: bool = False) -> bool:
-            return True
+            logger.error("Security middleware unavailable; failing closed for URL validation.")
+            return False
 
 # ---------- Configuration ----------
 DEFAULT_API_PROVIDER = os.getenv("WHOIS_API_PROVIDER", "whoisxml")
@@ -113,10 +119,15 @@ class WhoisClient:
     def http_client(self) -> httpx.AsyncClient:
         """Get or create the HTTP client (lazy)."""
         if self._http_client is None:
-            self._http_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(self.http_timeout),
-                limits=httpx.Limits(max_keepalive_connections=5, max_connections=20),
-            )
+            client_kwargs: Dict[str, Any] = {
+                "timeout": httpx.Timeout(self.http_timeout),
+                "limits": httpx.Limits(max_keepalive_connections=5, max_connections=20),
+                "follow_redirects": False,
+                "trust_env": False,
+            }
+            if PinnedSSRFTransport is not None:
+                client_kwargs["transport"] = PinnedSSRFTransport(allow_http=False)
+            self._http_client = httpx.AsyncClient(**client_kwargs)
             logger.debug("HTTP client created")
         return self._http_client
 

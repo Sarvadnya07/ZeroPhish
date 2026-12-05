@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-09-02T18:29:53.288675+00:00",
+  "timestamp": "2026-12-05T12:57:55.470255+00:00",
   "overall_decision": "D. ONLY SAMPLE/FIXTURE ACCESS AVAILABLE",
   "allow_sample_mode": true,
   "sources": [
@@ -9,7 +9,7 @@
       "mode": "SAMPLE",
       "endpoint_url": "https://tranco-list.eu/top-1m.csv.zip",
       "auth_required": false,
-      "license_status": "MIT License (Approved)",
+      "license_status": "MIT License",
       "http_status": null,
       "bytes_received": 0,
       "raw_records_count": 15,
@@ -18,7 +18,7 @@
       "parse_ms": 0.0,
       "total_ms": 0.0,
       "sha256_checksum": "",
-      "notes": "Offline test mode with curated top domains.",
+      "notes": "Offline test mode with curated samples.",
       "blocker": null,
       "required_action": null
     },
@@ -37,7 +37,7 @@
       "parse_ms": 0.0,
       "total_ms": 0.0,
       "sha256_checksum": "",
-      "notes": "Offline test mode with curated phishing samples.",
+      "notes": "Offline test mode.",
       "blocker": null,
       "required_action": null
     },
@@ -56,7 +56,7 @@
       "parse_ms": 0.0,
       "total_ms": 0.0,
       "sha256_checksum": "",
-      "notes": "Offline test mode with curated PhishTank submissions.",
+      "notes": "Offline test mode.",
       "blocker": null,
       "required_action": null
     },
@@ -66,7 +66,7 @@
       "mode": "SAMPLE",
       "endpoint_url": "internal://curated/cloud-cdn",
       "auth_required": false,
-      "license_status": "Public Metadata (Approved)",
+      "license_status": "Public Metadata",
       "http_status": null,
       "bytes_received": 0,
       "raw_records_count": 10,
@@ -75,9 +75,9 @@
       "parse_ms": 0.0,
       "total_ms": 0.0,
       "sha256_checksum": "",
-      "notes": "Manually curated hard-negative samples. Does not represent a live dynamic feed.",
-      "blocker": "No automated bulk feed exists for high-entropy SaaS/CDN URLs",
-      "required_action": "Implement an automated crawler/parser for public IP ranges (e.g. AWS ip-ranges.json, Cloudflare list)"
+      "notes": "Manually curated hard\u2011negatives. No live feed.",
+      "blocker": "No automated bulk feed for SaaS/CDN URLs",
+      "required_action": "Implement crawler for public IP ranges (AWS, Cloudflare)."
     },
     {
       "source_name": "ZeroPhish Adversarial Red Team Corpus",
@@ -94,7 +94,7 @@
       "parse_ms": 0.0,
       "total_ms": 0.0,
       "sha256_checksum": "",
-      "notes": "Synthetic homoglyph, punycode, and port-based evasion test suite. Maintained separately from natural feeds.",
+      "notes": "Synthetic evasion test suite.",
       "blocker": null,
       "required_action": null
     }
@@ -102,8 +102,8 @@
   "blockers": [
     {
       "source": "Cloud & CDN Assets",
-      "blocker": "No automated bulk feed exists for high-entropy SaaS/CDN URLs",
-      "required_action": "Implement an automated crawler/parser for public IP ranges (e.g. AWS ip-ranges.json, Cloudflare list)"
+      "blocker": "No automated bulk feed for SaaS/CDN URLs",
+      "required_action": "Implement crawler for public IP ranges (AWS, Cloudflare)."
     }
   ]
 }

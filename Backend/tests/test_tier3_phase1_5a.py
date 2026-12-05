@@ -60,7 +60,7 @@ def test_oversized_input_truncation():
     """Verify that oversized bodies > 50,000 chars are cleanly truncated."""
     service = T3Service()
     service._initialized = True
-    service._model = MagicMock()
+    service._client = MagicMock()
 
     huge_body = "A" * 60000
 
@@ -146,12 +146,7 @@ def test_t3_result_enforces_score_bounds():
 
 def test_malformed_json_response_handling():
     """Malformed non-JSON output from Gemini maps cleanly to AI_INVALID_RESPONSE."""
-    service = T3Service()
-    service._initialized = True
-    service._model = MagicMock()
-    mock_response = MagicMock()
-    mock_response.text = "This is not valid JSON at all!"
-    service._model.generate_content.return_value = mock_response
+    service = _make_mock_gemini_service(raw_text="This is not valid JSON at all!")
 
     res, err_cat, err_msg = asyncio.run(service._call_gemini_with_timeout("prompt", "body"))
     assert res is None
@@ -437,14 +432,14 @@ async def test_case_10_t1_t2_safe_ai_critical():
 def _make_mock_gemini_service(raw_text: Optional[str] = None, exception: Optional[Exception] = None) -> T3Service:
     service = T3Service()
     service._initialized = True
-    mock_model = MagicMock()
+    mock_client = MagicMock()
     if exception:
-        mock_model.generate_content.side_effect = exception
+        mock_client.aio.models.generate_content = AsyncMock(side_effect=exception)
     else:
         mock_resp = MagicMock()
         mock_resp.text = raw_text
-        mock_model.generate_content.return_value = mock_resp
-    service._model = mock_model
+        mock_client.aio.models.generate_content = AsyncMock(return_value=mock_resp)
+    service._client = mock_client
     return service
 
 

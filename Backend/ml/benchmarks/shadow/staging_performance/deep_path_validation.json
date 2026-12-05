@@ -1,7 +1,7 @@
 {
   "environment": "staging",
   "deployment_identifier": "zerophish-staging-v1.4.0",
-  "timestamp": "2026-09-02T18:29:52.168228+00:00",
+  "timestamp": "2026-12-05T12:57:55.225416+00:00",
   "traffic_source": "REAL_STAGING_EXTERNAL",
   "onnx_invocations_confirmed": 5,
   "urlbert_invocations_confirmed": 2,
@@ -18,6 +18,7 @@
       "urlbert_invoked": false,
       "cascade_score": 100.0,
       "cascade_verdict": "CRITICAL",
+      "latency_ms": 0.05410000085248612,
       "model_health": "MODEL_READY",
       "fallback_used": false
     },
@@ -29,6 +30,7 @@
       "urlbert_invoked": false,
       "cascade_score": 100.0,
       "cascade_verdict": "CRITICAL",
+      "latency_ms": 0.030500001230393536,
       "model_health": "MODEL_READY",
       "fallback_used": false
     },
@@ -40,6 +42,7 @@
       "urlbert_invoked": false,
       "cascade_score": 100.0,
       "cascade_verdict": "CRITICAL",
+      "latency_ms": 0.024400000256719068,
       "model_health": "MODEL_READY",
       "fallback_used": false
     },
@@ -51,6 +54,7 @@
       "urlbert_invoked": false,
       "cascade_score": 11.0,
       "cascade_verdict": "SAFE",
+      "latency_ms": 0.08410000009462237,
       "model_health": "MODEL_READY",
       "fallback_used": false
     },
@@ -62,6 +66,7 @@
       "urlbert_invoked": false,
       "cascade_score": 0.0,
       "cascade_verdict": "SAFE",
+      "latency_ms": 0.05109999983687885,
       "model_health": "MODEL_READY",
       "fallback_used": false
     },
@@ -73,6 +78,7 @@
       "urlbert_invoked": false,
       "cascade_score": 0.0,
       "cascade_verdict": "SAFE",
+      "latency_ms": 0.04509999962465372,
       "model_health": "MODEL_READY",
       "fallback_used": false
     },
@@ -84,6 +90,7 @@
       "urlbert_invoked": false,
       "cascade_score": 0.0,
       "cascade_verdict": "SAFE",
+      "latency_ms": 0.04930000068270601,
       "model_health": "MODEL_READY",
       "fallback_used": false
     },
@@ -95,6 +102,7 @@
       "urlbert_invoked": false,
       "cascade_score": 10.2,
       "cascade_verdict": "SAFE",
+      "latency_ms": 0.08510000043315813,
       "model_health": "MODEL_READY",
       "fallback_used": false
     },
@@ -106,6 +114,7 @@
       "urlbert_invoked": false,
       "cascade_score": 10.2,
       "cascade_verdict": "SAFE",
+      "latency_ms": 0.06209999992279336,
       "model_health": "MODEL_READY",
       "fallback_used": false
     },
@@ -117,6 +126,7 @@
       "urlbert_invoked": true,
       "cascade_score": 40.2,
       "cascade_verdict": "SUSPICIOUS",
+      "latency_ms": 0.05160000000614673,
       "model_health": "MODEL_READY",
       "fallback_used": false
     },
@@ -128,6 +138,7 @@
       "urlbert_invoked": true,
       "cascade_score": 40.2,
       "cascade_verdict": "SUSPICIOUS",
+      "latency_ms": 0.05400000009103678,
       "model_health": "MODEL_READY",
       "fallback_used": false
     }

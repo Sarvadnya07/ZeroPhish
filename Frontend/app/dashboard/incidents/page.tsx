@@ -21,15 +21,21 @@ export default function IncidentsPage() {
   // Create form state
   const [form, setForm] = useState({ title: "", description: "", severity: "medium", sender: "", subject: "" });
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
     setLoading(true);
+    setError(null);
     const [inc, st] = await Promise.allSettled([
       api.incidents.list(token, filterStatus !== "all" ? `status=${filterStatus}` : ""),
       api.incidents.stats(token).catch(() => null),
     ]);
-    if (inc.status === "fulfilled") setIncidents(inc.value);
+    if (inc.status === "fulfilled") {
+      setIncidents(inc.value);
+    } else {
+      setError((inc.reason as Error)?.message || "Failed to load incidents");
+    }
     if (st.status === "fulfilled" && st.value) setStats(st.value);
     setLoading(false);
   }, [token, filterStatus]);
@@ -40,11 +46,14 @@ export default function IncidentsPage() {
     e.preventDefault();
     if (!token) return;
     setCreating(true);
+    setError(null);
     try {
       const inc = await api.incidents.create(form, token);
       setIncidents(prev => [inc, ...prev]);
       setShowCreate(false);
       setForm({ title: "", description: "", severity: "medium", sender: "", subject: "" });
+    } catch (err: any) {
+      setError(err?.message || "Failed to create incident");
     } finally { setCreating(false); }
   };
 
@@ -78,6 +87,12 @@ export default function IncidentsPage() {
       )}
 
       {/* Filter */}
+      {error && (
+        <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center justify-between">
+          <span>{error}</span>
+          <button onClick={() => setError(null)} className="text-red-300 hover:text-white ml-2">Dismiss</button>
+        </div>
+      )}
       <div className="flex gap-2">
         {["all","open","triaging","in_progress","resolved","false_positive"].map(s => (
           <button
