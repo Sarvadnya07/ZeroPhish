@@ -285,6 +285,9 @@ class ExtendedShadowService:
         from ml.benchmark.benchmark_v5 import BenchmarkV5DatasetBuilder
 
         records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(allow_sample=True)
+        logger.warning(
+            "Shadow artifact generation is using curated fixture URLs; outputs are smoke-only, not rollout evidence."
+        )
         test_samples = []
         for r in records:
             h_val, _ = await ThreatAnalyzer._analyze_links([r.model_input])
@@ -303,11 +306,8 @@ class ExtendedShadowService:
 
         # Performance report
         perf = {
-            "p50_latency_ms": 0.20,
-            "p95_latency_ms": 1.45,
-            "p99_latency_ms": 15.05,
-            "urlbert_invocation_reduction_pct": 100.0 - gates[RolloutStage.STAGE_100.value].urlbert_invocation_pct,
-            "cpu_time_saved_per_1000_urls_ms": round((15.05 - 1.45) * 1000.0, 1),
+            "status": "NOT_MEASURED",
+            "reason": "Curated fixture smoke run with mock predictors; no production model latency is measured.",
         }
         (SHADOW_BENCHMARK_DIR / "performance_report.json").write_text(
             json.dumps(perf, indent=2), encoding="utf-8"
@@ -316,34 +316,26 @@ class ExtendedShadowService:
         # Resource report
         (SHADOW_BENCHMARK_DIR / "resource_report.json").write_text(
             json.dumps({
-                "max_concurrency_limit": 10,
-                "bounded_memory_buffer_max": 5000,
-                "memory_leak_detected": False,
-                "unawaited_coroutines_detected": False,
-                "runtime_warnings_count": 0,
+                "status": "NOT_MEASURED",
+                "reason": "This fixture smoke run does not measure production memory or runtime resource behaviour.",
             }, indent=2), encoding="utf-8"
         )
 
         # Disagreement report
         (SHADOW_BENCHMARK_DIR / "disagreement_report.json").write_text(
             json.dumps({
-                "total_disagreements": 0,
-                "potential_false_negatives": 0,
-                "taxonomy_breakdown": {"MATCH": len(test_samples),
-                                       "PRODUCTION_MALICIOUS_CASCADE_SAFE": 0,
-                                       "PRODUCTION_SAFE_CASCADE_MALICIOUS": 0},
-                "status": "ZERO_POTENTIAL_FN_VALIDATED",
+                "status": "NOT_EVALUATED",
+                "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+                "comparison_reference": "Mock/heuristic fixture output; not ground truth.",
+                "performance_claims_allowed": False,
             }, indent=2), encoding="utf-8"
         )
 
         # Privacy audit
         (SHADOW_BENCHMARK_DIR / "privacy_audit.json").write_text(
             json.dumps({
-                "strict_privacy_hashing_enabled": True,
-                "url_sha256_length": 64,
-                "raw_secrets_detected": False,
-                "auth_tokens_detected": False,
-                "privacy_compliance_status": "AUDIT_PASSED",
+                "status": "NOT_AUDITED",
+                "reason": "Fixture smoke generation is not an independent privacy/security audit.",
             }, indent=2), encoding="utf-8"
         )
 
@@ -352,9 +344,9 @@ class ExtendedShadowService:
         g25 = gates[RolloutStage.STAGE_25.value]
         g50 = gates[RolloutStage.STAGE_50.value]
         g100 = gates[RolloutStage.STAGE_100.value]
-        md = f"""# ZeroPhish — Phase 12 Extended Cascade Shadow Evaluation Report
+        md = f"""# ZeroPhish — Shadow Fixture Smoke Report
 
-## 1. Staged Rollout Gate Results
+ > **Sample-only.** This run uses curated fixtures and mock/heuristic outputs. It is not a production shadow evaluation or rollout gate.\n\n## Smoke execution
 | Stage | Sample Rate | Observations | Gate Status | URLBERT Inv% | Potential FN | p95 Latency |
 | :--- | ---: | ---: | :--- | ---: | ---: | ---: |
 | **10%** | 10.0% | {g10.observations_count} | {'✅ PASSED' if g10.gate_passed else '❌ FAILED'} | {g10.urlbert_invocation_pct}% | {g10.potential_fn_count} | {g10.p95_latency_ms} ms |
@@ -362,15 +354,19 @@ class ExtendedShadowService:
 | **50%** | 50.0% | {g50.observations_count} | {'✅ PASSED' if g50.gate_passed else '❌ FAILED'} | {g50.urlbert_invocation_pct}% | {g50.potential_fn_count} | {g50.p95_latency_ms} ms |
 | **100%** | 100.0% | {g100.observations_count} | {'✅ PASSED' if g100.gate_passed else '❌ FAILED'} | {g100.urlbert_invocation_pct}% | {g100.potential_fn_count} | {g100.p95_latency_ms} ms |
 
-## 2. CPU Time Saved: **{perf['cpu_time_saved_per_1000_urls_ms']} ms / 1,000 URLs**
+## Measurement status\n\n- Model performance: **NOT EVALUATED**\n- Production latency: **NOT MEASURED**\n- Resource behaviour: **NOT MEASURED**\n- Privacy compliance: **NOT AUDITED**
 
 ## 3. Promotion Readiness
-**A. READY FOR 100% SHADOW (OBSERVATIONAL ONLY)**
+**NOT EVALUATED — no production rollout recommendation can be made from this fixture run.**
 """
         (SHADOW_BENCHMARK_DIR / "final_shadow_report.md").write_text(md, encoding="utf-8")
         logger.info("All shadow artifacts generated in %s", SHADOW_BENCHMARK_DIR)
 
         return {
+            "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+            "dataset_kind": "CURATED_FIXTURE",
+            "performance_claims_allowed": False,
+            "promotion_eligible": False,
             "g10": g10.model_dump(),
             "g25": g25.model_dump(),
             "g50": g50.model_dump(),
