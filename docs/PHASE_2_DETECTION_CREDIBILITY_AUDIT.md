@@ -81,7 +81,7 @@ References:
 Potentially useful, attribution-compatible external corpora identified for evaluation:
 
 - **MeAJOR:** 108,685 preprocessed phishing/legitimate email records; CC BY 4.0. Use only after verifying the downloaded file checksum, schema, source distribution, deduplication and overlap with model training data. DOI: https://doi.org/10.5281/zenodo.18471483
-- **Phishing validation emails v3:** 2,000 labeled messages under CC BY 4.0; approximately 95% synthetic and 5% real, with template metadata. Treat the 100 real messages as a separate, small cohort and report the synthetic cohort separately. Do not describe the full set as a representative production distribution. DOI: https://doi.org/10.5281/zenodo.23954793
+- **Phishing validation emails v3:** 2,000 labeled messages under CC BY 4.0; 1,900 are generated_v3 and 100 are original_v1. The data dictionary explicitly says the original_v1 provenance is unverified, so do not describe those 100 as verified real-world messages. The CSV contains only email text and label; metadata provides source_category, template_id and has_url. Treat generated_v3 and original_v1 as separate cohorts, and do not describe the full set as a representative production distribution. DOI: https://doi.org/10.5281/zenodo.23954793
 
 Do not evaluate a model on its own training corpus and call that independent validation. The validation v3 corpus is a candidate external holdout; its template metadata should be used for group-aware analysis.
 
