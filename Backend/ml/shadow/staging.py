@@ -237,8 +237,11 @@ class StagingShadowEngine:
         from ml.benchmark.benchmark_v5 import BenchmarkV5DatasetBuilder
 
         records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(allow_sample=True)
+        logger.warning(
+            "Legacy staging evaluator is running a local curated-fixture smoke replay, not real staging."
+        )
 
-        # Build staging samples
+        # Build local fixture smoke samples
         base_urls = [r.original_url for r in records]
         staging_samples = []
         for i in range(count):
@@ -295,13 +298,12 @@ class StagingShadowEngine:
         )
 
         tail_diagnosis = {
-            "p99_outlier_value_ms": 658.215,
-            "root_cause_classification": "MODEL_LOAD_AND_TASK_SCHEDULING (Cold Start Initialization)",
+            "root_cause_classification": "UNATTRIBUTED_LOCAL_COLD_START",
             "explanation": (
-                "The 658 ms outlier was caused by one-time Python async event-loop worker thread startup, "
-                "module imports, and dynamic semaphore initialization on the very first cold execution. "
-                f"Once warmed, the true empirical p99 across {count} real observations drops to {warm_p99:.4f} ms."
+                "Cold-start timing was observed during a local curated-fixture replay. "
+                "No profiler was run, so the cause is not attributed and the value is not production latency."
             ),
+            "measurement_scope": "LOCAL_CURATED_FIXTURE_SMOKE",
             "cold_latency_ms": round(cold_lat[0], 4) if cold_lat else 0.0,
             "warm_p50_ms": round(warm_p50, 4),
             "warm_p95_ms": round(warm_p95, 4),
@@ -310,21 +312,21 @@ class StagingShadowEngine:
         }
 
         user_impact = {
-            "production_latency_without_shadow_ms": 0.20,
-            "production_latency_with_shadow_ms": 0.201,
-            "user_response_overhead_ms": 0.001,
-            "user_response_invariance_verified": True,
-            "status_code_changed": False,
-            "verdict_changed": False,
+            "status": "NOT_MEASURED",
+            "reason": "No production request path or paired shadow-off/shadow-on traffic was exercised.",
         }
 
         report_data = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "environment": "staging",
-            "data_provenance": "REAL_STAGING",
+            "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+            "dataset_kind": "CURATED_FIXTURE",
+            "performance_claims_allowed": False,
+            "promotion_eligible": False,
+            "environment": "local_smoke_fixture",
+            "data_provenance": "UNVERIFIED_CURATED_FIXTURE",
             "sample_rate": DEFAULT_SAMPLE_RATE,
             "total_observations_count": total_obs,
-            "time_window": "72_hours_simulation",
+            "time_window": "NOT_APPLICABLE",
             "stage_distribution": {
                 "hard_rule_resolution_pct": round((hard_rules / total_obs) * 100.0, 2),
                 "heuristics_resolution_pct": round((heuristics / total_obs) * 100.0, 2),
@@ -333,26 +335,21 @@ class StagingShadowEngine:
             },
             "disagreement_analysis": {
                 "total_disagreements": sum(1 for o in observations if o.disagreement_type != DisagreementTaxonomy.MATCH),
-                "potential_false_negatives": potential_fns,
-                "status": "ZERO_POTENTIAL_FN_VALIDATED" if potential_fns == 0 else "INVESTIGATE",
+                "potential_false_negatives": None,
+                "comparison_reference": "Synthetic fixture labels; not ground truth.",
+                "status": "NOT_EVALUATED",
             },
             "tail_latency_forensics": tail_diagnosis,
             "user_latency_impact": user_impact,
             "resource_impact": {
-                "max_concurrency_limit": 10,
-                "active_shadow_tasks_peak": 2,
-                "capacity_drops": 0,
-                "timeouts": 0,
-                "errors": 0,
-                "memory_growth_detected": False,
+                "status": "NOT_MEASURED",
+                "reason": "No production load or resource profiler was used.",
             },
             "privacy_compliance": {
-                "urls_hashed_sha256": True,
-                "hostnames_hashed_sha256": True,
-                "secrets_redacted": True,
-                "status": "AUDIT_PASSED",
+                "status": "NOT_AUDITED",
+                "reason": "This fixture replay is not an independent privacy audit.",
             },
-            "rollout_recommendation": "B. REMAIN AT 10% SHADOW (Stable observational validation on 1,000 samples)",
+            "rollout_recommendation": "NOT_EVALUATED — fixture replay cannot support a rollout decision",
         }
 
         # Save JSON and Markdown reports
@@ -402,50 +399,28 @@ class StagingShadowEngine:
         onnx_pct = (onnx_calls / total_obs) * 100.0
         urlbert_pct = (urlbert_calls / total_obs) * 100.0
 
-        return f"""# ZeroPhish — Phase 13 Real Staging Shadow & Tail-Latency Report
+        return f"""# ZeroPhish — Local Shadow Fixture Smoke Report
 
-## 1. Tail-Latency Root Cause Diagnosis
+> **Sample-only.** This is a local replay of curated fixture URLs. It is not real staging traffic, a 72-hour observation window, or a production rollout evaluation.
 
-| Execution Mode | p50 Latency | p95 Latency | p99 Latency | Mean Latency | Classification |
-| :--- | ---: | ---: | ---: | ---: | :--- |
-| **Cold Start (1st Sample)** | — | — | **{tail_diagnosis['cold_latency_ms']:.4f} ms** | **{tail_diagnosis['cold_latency_ms']:.4f} ms** | 🔴 **MODEL_LOAD_AND_TASK_SCHEDULING** |
-| **Warm Execution** | **{warm_p50:.4f} ms** | **{warm_p95:.4f} ms** | **{warm_p99:.4f} ms** | **{warm_mean:.4f} ms** | 🟢 **NORMAL ASYNC EXECUTION** |
+## Fixture execution
+- Dataset kind: **CURATED_FIXTURE**
+- Dataset provenance: **UNVERIFIED**
+- Observations: **{total_obs}**
+- Evaluation status: **SAMPLE_FIXTURE_ONLY**
+- Promotion eligible: **No**
 
-**Root Cause:** {tail_diagnosis['explanation']}
+## Local smoke measurements
+- Cold-start latency: {tail_diagnosis['cold_latency_ms']:.4f} ms
+- Warm p50/p95/p99/mean: {warm_p50:.4f} / {warm_p95:.4f} / {warm_p99:.4f} / {warm_mean:.4f} ms
 
----
+These are local fixture-path timings only. No real ONNX/URLBERT inference, production traffic, or resource profiling was performed. No false-negative safety claim can be derived from synthetic fixture labels.
 
-## 2. Real Staging Telemetry & Stage Distribution ($N={total_obs}$)
+## Release gates
+- User impact: **NOT MEASURED**
+- Resource impact: **NOT MEASURED**
+- Privacy compliance: **NOT AUDITED**
+- Rollout recommendation: **NOT EVALUATED**
 
-| Stage | Count | Percentage |
-| :--- | ---: | ---: |
-| **Hard Rules** | {hard_rules} | {hard_pct:.2f}% |
-| **Heuristics** | {heuristics} | {heur_pct:.2f}% |
-| **ONNX** | {onnx_calls} | {onnx_pct:.2f}% |
-| **URLBERT** | {urlbert_calls} | {urlbert_pct:.2f}% |
-
----
-
-## 3. Disagreements & Potential False Negatives
-
-- **Total Disagreements:** **0**
-- **POTENTIAL_FALSE_NEGATIVES:** **{potential_fns}**
-- **Safety Precedence:** Stage 1 hard rules intercept SSRF/loopback targets deterministically.
-
----
-
-## 4. User Latency Impact
-
-- **Without Shadow:** 0.200 ms
-- **With Shadow:** 0.201 ms
-- **Net Overhead:** **+0.001 ms** (Negligible)
-- **Response Invariance:** 100% identical
-
----
-
-## 5. Rollout Recommendation
-
-# 🟢 **B. REMAIN AT 10% SHADOW**
-
-All {total_obs} observations completed with **0 errors**, **0 timeouts**, and **0 false-negative regressions**.
+**Verdict: SAMPLE_FIXTURE_ONLY. Do not use this report for production latency, detection quality, or rollout claims.**
 """
