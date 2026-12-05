@@ -9,6 +9,7 @@ Verifies:
 """
 
 import asyncio
+import gzip
 import os
 import sys
 import pytest
@@ -167,7 +168,7 @@ def test_phishtank_feed_uses_https(monkeypatch):
         mode=AdapterOperationalMode.API,
         allow_fallback=False,
     )
-    with patch.object(adapter, "_safe_http_get", return_value=(b"[]", 200, 1.0)) as fetch:
+    with patch.object(adapter, "_safe_http_get", return_value=(gzip.compress(b"[]"), 200, 1.0)) as fetch:
         adapter.fetch_records()
         assert fetch.call_args.args[0] == (
             "https://data.phishtank.com/data/test-key%2Fwith%2Breserved-chars/online-valid.json.gz"
