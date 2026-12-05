@@ -65,7 +65,8 @@ class BenchmarkRecordV5:
         is_adversarial: bool = False,
         is_hard_negative: bool = False,
         label_conflict: bool = False,
-        dataset_version: str = "v5",
+        dataset_version: str = "v5-curated-fixture",
+        provenance_status: str = "UNVERIFIED_FIXTURE",
     ):
         self.record_id = record_id
         self.original_url = original_url
@@ -85,6 +86,7 @@ class BenchmarkRecordV5:
         self.is_hard_negative = is_hard_negative
         self.label_conflict = label_conflict
         self.dataset_version = dataset_version
+        self.provenance_status = provenance_status
 
     @property
     def url_model_input(self) -> str:
@@ -114,6 +116,7 @@ class BenchmarkRecordV5:
             "is_hard_negative": self.is_hard_negative,
             "label_conflict": self.label_conflict,
             "dataset_version": self.dataset_version,
+            "provenance_status": self.provenance_status,
         }
 
 
@@ -122,9 +125,15 @@ class BenchmarkV5DatasetBuilder:
 
     @classmethod
     def load_or_build_v5_candidate(
-        cls, allow_sample: bool = True
+        cls, allow_sample: bool = False
     ) -> Tuple[List[BenchmarkRecordV5], Dict[str, Any]]:
-        # High quality benign and phishing corpora
+        if not allow_sample:
+            raise RuntimeError(
+                "The current v5 corpus contains curated fixture URLs, not a source-backed "
+                "evaluation dataset. Pass allow_sample=True only for deterministic smoke tests."
+            )
+
+        # Deterministic curated fixtures only; no Tranco/OpenPhish feed is fetched here.
         benign_seeds = [
             ("google.com", "2026-08-01", "general"),
             ("github.com", "2026-08-01", "general"),
@@ -363,7 +372,7 @@ class BenchmarkV5DatasetBuilder:
 
         # Process Benign
         for item in benign_seeds:
-            raw_url, date, cat = item
+            raw_url, _fixture_date, cat = item
             full_url = raw_url if "://" in raw_url else f"https://{raw_url}/"
             model_input = URLNormalizer.to_model_input_form(full_url)
             host = URLNormalizer.extract_hostname(model_input)
@@ -377,24 +386,25 @@ class BenchmarkV5DatasetBuilder:
                 model_input=model_input,
                 record_type="DOMAIN" if not "/" in raw_url.replace("https://", "") else "URL",
                 label=0,
-                source="tranco_bulk_and_cdn",
-                source_record_id=rec_id[:12],
+                source="curated_fixture",
+                source_record_id=f"fixture:{rec_id}",
                 registered_domain=reg_dom,
                 hostname=host,
                 tld=tld,
-                observed_at=date,
-                first_seen=date,
-                last_seen=date,
+                observed_at="unknown",
+                first_seen="unknown",
+                last_seen="unknown",
                 brand=None,
                 is_adversarial=False,
                 is_hard_negative=(cat == "hard_negative"),
-                dataset_version="v5",
+                dataset_version="v5-curated-fixture",
+                provenance_status="UNVERIFIED_FIXTURE",
             )
             records.append(rec)
 
         # Process Phishing
         for item in phish_seeds:
-            url, date, cat, brand, adv = item
+            url, _fixture_date, cat, brand, adv = item
             model_input = URLNormalizer.to_model_input_form(url)
             host = URLNormalizer.extract_hostname(model_input)
             reg_dom = URLNormalizer.extract_registered_domain(host)
@@ -407,8 +417,8 @@ class BenchmarkV5DatasetBuilder:
                 model_input=model_input,
                 record_type="URL",
                 label=1,
-                source="openphish_live_and_adversarial",
-                source_record_id=rec_id[:12],
+                source="curated_fixture",
+                source_record_id=f"fixture:{rec_id}",
                 registered_domain=reg_dom,
                 hostname=host,
                 tld=tld,
@@ -418,7 +428,8 @@ class BenchmarkV5DatasetBuilder:
                 brand=brand,
                 is_adversarial=adv,
                 is_hard_negative=False,
-                dataset_version="v5",
+                dataset_version="v5-curated-fixture",
+                provenance_status="UNVERIFIED_FIXTURE",
             )
             records.append(rec)
 
@@ -434,6 +445,12 @@ class BenchmarkV5DatasetBuilder:
             "unique_registered_domains": unique_doms,
             "hard_negative_count": sum(1 for r in records if r.is_hard_negative),
             "adversarial_count": sum(1 for r in records if r.is_adversarial),
+            "dataset_kind": "CURATED_FIXTURE",
+            "source_provenance_status": "UNVERIFIED",
+            "evaluation_eligible": False,
+            "performance_claims_allowed": False,
+            "live_source_records": 0,
+            "source_breakdown": {"curated_fixture": len(records)},
         }
 
         return records, meta
