@@ -345,7 +345,7 @@ def evaluate_transformer(
         "best_class_index_on_meajor_calibration": best_index,
         "mapping_confirmed_by_meajor": bool(mapping_confirmed),
         "mapping_status": (
-            "CONFIRMED_ON_CALIBRATION_CORPUS"
+            "CLASS_1_BEST_AUC_ON_CALIBRATION_CORPUS"
             if mapping_confirmed and registry["key"] == "candidate_v2_4_1"
             else registry["mapping_status"]
         ),
@@ -354,6 +354,9 @@ def evaluate_transformer(
             "corpus": "MeAJOR",
             "sample_count": int(len(calibration)),
             "threshold_for_fpr_at_most_5_percent": threshold,
+            "metrics_at_selected_threshold": calculate_metrics(
+                cal_labels, calibration_probs[:, email_index], threshold
+            ),
             "class_auc": class_auc,
             "latency": cal_latency,
         },
@@ -390,6 +393,10 @@ def load_datasets(
     major = major[major["text"].str.len() > 0].copy()
     major["text_hash"] = major["text"].map(sha256_text)
     major_before = len(major)
+    conflicting_hashes = (
+        major.groupby("text_hash")["label"].nunique().loc[lambda values: values > 1].index
+    )
+    major = major[~major["text_hash"].isin(conflicting_hashes)].copy()
     major = major.drop_duplicates("text_hash").reset_index(drop=True)
 
     validation = pd.read_csv(validation_path)
@@ -434,6 +441,7 @@ def load_datasets(
             "rows_before_deduplication": int(major_before),
             "rows_after_deduplication": int(len(major)),
             "duplicate_rows_removed": int(major_before - len(major)),
+            "conflicting_duplicate_bodies_removed": int(len(conflicting_hashes)),
             "label_counts": {str(k): int(v) for k, v in major["label"].value_counts().sort_index().items()},
             "source_counts": {str(k): int(v) for k, v in major["source"].value_counts().items()},
             "body_column": body_col,
