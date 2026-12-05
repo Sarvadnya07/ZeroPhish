@@ -157,7 +157,7 @@ class AnalyticsService:
                 circuit_breaker_state="unknown",
                 top_malicious_domains=[],
                 top_senders=[],
-                model_accuracy=0.0,
+                model_accuracy=None,
             )
 
     # ---------- Heatmap ----------
