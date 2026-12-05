@@ -1,31 +1,8 @@
 {
-  "recalculated_on_raw_predictions": true,
+  "evaluation_status": "INVALID_SAMPLE_ONLY_MOCK",
+  "dataset_kind": "CURATED_FIXTURE",
+  "predictor_used": "MockURLPredictor",
   "sample_count": 13,
-  "roc_auc": 0.9,
-  "pr_auc": 0.9056,
-  "calibrated_ece": 0.1909,
-  "brier_score": 0.2731,
-  "confidence_intervals_95": {
-    "f1": {
-      "mean": 0.0,
-      "ci_low": 0.0,
-      "ci_high": 0.0
-    },
-    "precision": {
-      "mean": 0.0,
-      "ci_low": 0.0,
-      "ci_high": 0.0
-    },
-    "recall": {
-      "mean": 0.0,
-      "ci_low": 0.0,
-      "ci_high": 0.0
-    },
-    "fpr": {
-      "mean": 0.0,
-      "ci_low": 0.0,
-      "ci_high": 0.0
-    }
-  },
-  "discrepancy_with_phase9_metrics": "0.0000 (Math independently confirmed; metrics represent Mock + Heuristics baseline)"
+  "performance_claims_allowed": false,
+  "reason": "Metrics were recalculated correctly for mock-plus-heuristic outputs, but those outputs are not real model predictions or a representative test set."
 }
