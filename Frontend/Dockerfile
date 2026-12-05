@@ -6,6 +6,7 @@ FROM node:24-slim AS deps
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@11.20.0 --activate
 COPY package.json pnpm-lock.yaml ./
+COPY pnpm-workspace.docker.yaml ./pnpm-workspace.yaml
 RUN pnpm install --frozen-lockfile
 
 FROM node:24-slim AS builder
