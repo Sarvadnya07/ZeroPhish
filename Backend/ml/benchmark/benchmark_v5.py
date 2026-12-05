@@ -600,7 +600,17 @@ class BenchmarkV5Evaluator:
             )
 
         with open(V5_DIR / "cohort_metrics.json", "w", encoding="utf-8") as f:
-            json.dump(cohort_results, f, indent=2)
+            json.dump(
+                {
+                    "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+                    "performance_claims_allowed": False,
+                    "predictor_type": "MockURLPredictor",
+                    "dataset_kind": "CURATED_FIXTURE",
+                    "cohort_evaluations": cohort_results,
+                },
+                f,
+                indent=2,
+            )
 
         with open(V5_DIR / "evaluation_results.json", "w", encoding="utf-8") as f:
             json.dump(
