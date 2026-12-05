@@ -301,7 +301,18 @@ class ExtendedShadowService:
             result = await cls.evaluate_rollout_gate(stage, rate, test_samples)
             gates[stage.value] = result
             path = SHADOW_BENCHMARK_DIR / f"rollout_{int(rate*100)}.json"
-            path.write_text(json.dumps(result.model_dump(), indent=2), encoding="utf-8")
+            gate_payload = result.model_dump()
+            gate_payload.update({
+                "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+                "promotion_eligible": False,
+                "gate_status": "NOT_EVALUATED",
+                "gate_passed": False,
+                "urlbert_invocation_pct": None,
+                "potential_fn_count": None,
+                "p95_latency_ms": None,
+                "status_reason": "Curated fixture and mock predictor outputs are not rollout evidence.",
+            })
+            path.write_text(json.dumps(gate_payload, indent=2), encoding="utf-8")
             logger.info("Saved %s", path)
 
         # Performance report
@@ -346,17 +357,23 @@ class ExtendedShadowService:
         g100 = gates[RolloutStage.STAGE_100.value]
         md = f"""# ZeroPhish — Shadow Fixture Smoke Report
 
- > **Sample-only.** This run uses curated fixtures and mock/heuristic outputs. It is not a production shadow evaluation or rollout gate.\n\n## Smoke execution
-| Stage | Sample Rate | Observations | Gate Status | URLBERT Inv% | Potential FN | p95 Latency |
-| :--- | ---: | ---: | :--- | ---: | ---: | ---: |
-| **10%** | 10.0% | {g10.observations_count} | {'✅ PASSED' if g10.gate_passed else '❌ FAILED'} | {g10.urlbert_invocation_pct}% | {g10.potential_fn_count} | {g10.p95_latency_ms} ms |
-| **25%** | 25.0% | {g25.observations_count} | {'✅ PASSED' if g25.gate_passed else '❌ FAILED'} | {g25.urlbert_invocation_pct}% | {g25.potential_fn_count} | {g25.p95_latency_ms} ms |
-| **50%** | 50.0% | {g50.observations_count} | {'✅ PASSED' if g50.gate_passed else '❌ FAILED'} | {g50.urlbert_invocation_pct}% | {g50.potential_fn_count} | {g50.p95_latency_ms} ms |
-| **100%** | 100.0% | {g100.observations_count} | {'✅ PASSED' if g100.gate_passed else '❌ FAILED'} | {g100.urlbert_invocation_pct}% | {g100.potential_fn_count} | {g100.p95_latency_ms} ms |
+> **Sample-only.** This run uses curated fixtures and mock/heuristic outputs. It is not a production shadow evaluation, rollout gate, or detection-performance report.
 
-## Measurement status\n\n- Model performance: **NOT EVALUATED**\n- Production latency: **NOT MEASURED**\n- Resource behaviour: **NOT MEASURED**\n- Privacy compliance: **NOT AUDITED**
+## Fixture execution
+- Dataset kind: **CURATED_FIXTURE**
+- Dataset provenance: **UNVERIFIED**
+- Samples exercised: {len(test_samples)}
+- Evaluation status: **SAMPLE_FIXTURE_ONLY**
+- Promotion eligible: **No**
 
-## 3. Promotion Readiness
+## Measurement status
+- Model performance: **NOT EVALUATED**
+- Production latency: **NOT MEASURED**
+- Resource behaviour: **NOT MEASURED**
+- Privacy compliance: **NOT AUDITED**
+- False-negative safety: **NOT EVALUATED**
+
+## Verdict
 **NOT EVALUATED — no production rollout recommendation can be made from this fixture run.**
 """
         (SHADOW_BENCHMARK_DIR / "final_shadow_report.md").write_text(md, encoding="utf-8")
