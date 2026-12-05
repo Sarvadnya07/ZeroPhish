@@ -379,14 +379,28 @@ class ExtendedShadowService:
         (SHADOW_BENCHMARK_DIR / "final_shadow_report.md").write_text(md, encoding="utf-8")
         logger.info("All shadow artifacts generated in %s", SHADOW_BENCHMARK_DIR)
 
+        def sample_gate_payload(result: RolloutGateResult) -> Dict[str, Any]:
+            payload = result.model_dump()
+            payload.update({
+                "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+                "promotion_eligible": False,
+                "gate_status": "NOT_EVALUATED",
+                "gate_passed": False,
+                "urlbert_invocation_pct": None,
+                "potential_fn_count": None,
+                "p95_latency_ms": None,
+                "status_reason": "Curated fixture and mock predictor outputs are not rollout evidence.",
+            })
+            return payload
+
         return {
             "evaluation_status": "SAMPLE_FIXTURE_ONLY",
             "dataset_kind": "CURATED_FIXTURE",
             "performance_claims_allowed": False,
             "promotion_eligible": False,
-            "g10": g10.model_dump(),
-            "g25": g25.model_dump(),
-            "g50": g50.model_dump(),
-            "g100": g100.model_dump(),
+            "g10": sample_gate_payload(g10),
+            "g25": sample_gate_payload(g25),
+            "g50": sample_gate_payload(g50),
+            "g100": sample_gate_payload(g100),
             "performance": perf,
         }
