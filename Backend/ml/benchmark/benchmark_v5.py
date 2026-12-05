@@ -1,7 +1,5 @@
 """
-Benchmark v5 Engine: Large-Scale Frozen Holdout, Multi-Cohort Validation & Real-World URL ML Evaluation.
-Evaluates Heuristics, URLBERT, ONNX, and Hybrid models on balanced, realistic prevalence,
-hard-negative, adversarial, and unseen-domain cohorts with registered-domain disjoint isolation.
+Legacy v5 URL smoke fixture runner. The current corpus is curated and unverified; mock predictor outputs are not model evaluation evidence.
 """
 
 from __future__ import annotations
@@ -121,7 +119,7 @@ class BenchmarkRecordV5:
 
 
 class BenchmarkV5DatasetBuilder:
-    """Constructs multi-cohort, registered-domain disjoint dataset for url_benchmark_v5."""
+    """Constructs a deterministic curated URL fixture corpus for smoke tests only."""
 
     @classmethod
     def load_or_build_v5_candidate(
@@ -422,9 +420,9 @@ class BenchmarkV5DatasetBuilder:
                 registered_domain=reg_dom,
                 hostname=host,
                 tld=tld,
-                observed_at=date,
-                first_seen=date,
-                last_seen=date,
+                observed_at="unknown",
+                first_seen="unknown",
+                last_seen="unknown",
                 brand=brand,
                 is_adversarial=adv,
                 is_hard_negative=False,
@@ -457,7 +455,7 @@ class BenchmarkV5DatasetBuilder:
 
 
 class BenchmarkV5Evaluator:
-    """Executes multi-cohort evaluation across Heuristics, URLBERT, ONNX, and Hybrid models."""
+    """Runs heuristic/mock control-flow smoke tests; never a production model evaluation."""
 
     @classmethod
     async def evaluate_v5_benchmark(cls, allow_sample: bool = False) -> Dict[str, Any]:
