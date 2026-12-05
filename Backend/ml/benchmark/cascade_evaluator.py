@@ -292,7 +292,9 @@ class CascadeEvaluator:
         with open(CANDIDATE_DIR / "cohort_manifest.json", "w", encoding="utf-8") as f:
             json.dump(
                 {
-                    "cohorts": ["REALISTIC_PREVALENCE", "BALANCED", "HARD_NEGATIVE", "ADVERSARIAL"],
+                    "cohorts": ["CURATED_FIXTURE_ONLY"],
+                    "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+                    "performance_claims_allowed": False,
                     "total_records": len(records),
                     "unique_domains": meta["unique_registered_domains"],
                     "split_manifest": split_manifest.model_dump(),
@@ -327,11 +329,8 @@ class CascadeEvaluator:
             json.dump(
                 {
                     "fn_safety_violations": fn_safety_violations,
-                    "fn_safety_status": (
-                        "ZERO_VIOLATIONS_DETECTED"
-                        if not fn_safety_violations
-                        else "VIOLATIONS_PRESENT"
-                    ),
+                    "fn_safety_status": "MOCK_REFERENCE_ONLY",
+                    "comparison_reference": "Full-hybrid MockURLPredictor output; not ground truth.",
                 },
                 f,
                 indent=2,
