@@ -371,7 +371,7 @@ class InMemoryAnalyticsRepository:
 
     async def get_model_metrics(self) -> ModelMetrics:
         async with self._lock:
-            return self._model_metrics
+            return self._model_metrics.model_copy()
 
     async def save_false_positive(self, report: FalsePositiveReport) -> FalsePositiveReport:
         async with self._lock:
