@@ -41,7 +41,7 @@ def test_benchmark_record_v5_properties():
 
 
 def test_dataset_builder_v5_candidate():
-    records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate()
+    records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(allow_sample=True)
     assert len(records) > 0
     assert meta["total_records"] == len(records)
     assert meta["unique_registered_domains"] > 0
@@ -53,7 +53,7 @@ def test_dataset_builder_v5_candidate():
 
 @pytest.mark.asyncio
 async def test_benchmark_v5_evaluator_and_frozen_artifacts():
-    res = await BenchmarkV5Evaluator.evaluate_v5_benchmark()
+    res = await BenchmarkV5Evaluator.evaluate_v5_benchmark(allow_sample=True)
     assert "cohort_results" in res
     assert "CORE_BALANCED" in res["cohort_results"]
     assert "HARD_NEGATIVE" in res["cohort_results"]
