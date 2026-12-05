@@ -4,10 +4,12 @@ Covers dashboard summary, user scan history, model metrics updates, policy rules
 """
 
 import pytest
+from pydantic import ValidationError
 
 from analytics.models import (
     ConditionType,
     ModelEvaluationStatus,
+    ModelMetrics,
     PolicyAction,
     PolicyRuleCreate,
 )
@@ -141,3 +143,16 @@ async def test_analytics_model_metrics_are_not_fabricated():
     after_scan = await AnalyticsService.model_metrics()
     assert after_scan.total_inferences is None
     assert after_scan.accuracy is None
+
+def test_model_metrics_require_reproducible_evaluation_provenance():
+    with pytest.raises(ValidationError):
+        ModelMetrics(
+            model_id="example/model",
+            accuracy=0.97,
+        )
+
+    with pytest.raises(ValidationError):
+        ModelMetrics(
+            model_id="example/model",
+            evaluation_status=ModelEvaluationStatus.EVALUATED,
+        )
