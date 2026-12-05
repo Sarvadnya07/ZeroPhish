@@ -72,6 +72,7 @@ class CascadePredictionResult(BaseModel):
     onnx_score: Optional[float] = None
     urlbert_score: Optional[float] = None
     hard_override: Optional[str] = None
+    predictor_mode: str = "UNKNOWN"
 
 
 class URLDetectionCascade:
@@ -132,6 +133,7 @@ class URLDetectionCascade:
             logger.debug("Hard rule triggered for %s", normalized_url[:50])
             return CascadePredictionResult(
                 url=normalized_url,
+                predictor_mode=self.predictor_mode,
                 final_score=100.0,
                 verdict="CRITICAL",
                 stage_reached=CascadeStage.STAGE_HARD_RULE,
@@ -154,6 +156,7 @@ class URLDetectionCascade:
             lat = (time.perf_counter() - t0) * 1000.0
             return CascadePredictionResult(
                 url=normalized_url,
+                predictor_mode=self.predictor_mode,
                 final_score=h_score,
                 verdict="CRITICAL",
                 stage_reached=CascadeStage.STAGE_HEURISTICS,
@@ -167,6 +170,7 @@ class URLDetectionCascade:
             lat = (time.perf_counter() - t0) * 1000.0
             return CascadePredictionResult(
                 url=normalized_url,
+                predictor_mode=self.predictor_mode,
                 final_score=h_score,
                 verdict="SAFE",
                 stage_reached=CascadeStage.STAGE_HEURISTICS,
@@ -191,6 +195,7 @@ class URLDetectionCascade:
             lat = (time.perf_counter() - t0) * 1000.0
             return CascadePredictionResult(
                 url=normalized_url,
+                predictor_mode=self.predictor_mode,
                 final_score=fusion.final_score,
                 verdict=fusion.verdict,
                 stage_reached=CascadeStage.STAGE_ONNX,
@@ -206,6 +211,7 @@ class URLDetectionCascade:
             lat = (time.perf_counter() - t0) * 1000.0
             return CascadePredictionResult(
                 url=normalized_url,
+                predictor_mode=self.predictor_mode,
                 final_score=fusion.final_score,
                 verdict=fusion.verdict,
                 stage_reached=CascadeStage.STAGE_ONNX,
@@ -236,6 +242,7 @@ class URLDetectionCascade:
         lat = (time.perf_counter() - t0) * 1000.0
         return CascadePredictionResult(
             url=normalized_url,
+                predictor_mode=self.predictor_mode,
             final_score=round(fused_score, 2),
             verdict=verdict,
             stage_reached=CascadeStage.STAGE_URLBERT,
