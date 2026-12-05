@@ -1,6 +1,4 @@
 {
-  "full_hybrid_ms": 15.049999999999999,
-  "cascade_expected_ms": 1.45,
-  "urlbert_invocation_pct": 0.0,
-  "latency_reduction_pct": 90.4
+  "status": "NOT_MEASURED",
+  "reason": "Historical latency and savings values were hard-coded for a mock fixture comparison; no real model latency was measured."
 }
