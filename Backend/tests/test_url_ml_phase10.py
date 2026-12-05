@@ -22,6 +22,7 @@ async def test_cascade_hard_security_rule_precedence():
     assert res.onnx_invoked is False
     assert res.urlbert_invoked is False
     assert res.hard_override == "SSRF_PREVENTION"
+    assert res.predictor_mode == "MOCK_FIXTURE_ONLY"
 
 
 @pytest.mark.asyncio
