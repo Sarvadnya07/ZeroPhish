@@ -55,7 +55,7 @@ class ExtendedShadowService:
     def __init__(self, config: Optional[ShadowConfig] = None) -> None:
         self.config = config or ShadowConfig.from_env()
         self.retention = ShadowRetentionBuffer(max_size=self.config.max_memory_observations)
-        self.cascade = URLDetectionCascade()
+        self.cascade = URLDetectionCascade(allow_mock=True)
         self.semaphore = asyncio.Semaphore(self.config.max_concurrency)
         self._active_tasks: set[asyncio.Task] = set()
         logger.info("ExtendedShadowService initialized with config: %s", self.config.to_dict())
