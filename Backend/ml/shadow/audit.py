@@ -57,6 +57,9 @@ class AuditResult:
     mean_ms: float
     discrepancy_diagnosis: Dict[str, Any]
     workload_classification: str
+    evaluation_status: str = "SAMPLE_FIXTURE_ONLY"
+    dataset_kind: str = "CURATED_FIXTURE"
+    performance_claims_allowed: bool = False
 
 
 class ShadowTelemetryAuditor:
@@ -160,43 +163,19 @@ class ShadowTelemetryAuditor:
             p50 = p95 = p99 = mean_lat = 0.0
 
         # 6. Discrepancy Diagnosis
-        # In production, these values would be loaded from the actual performance report
-        reported_p99_ms = 15.05
-        reported_cpu_savings_ms = 13600.0
-        baseline_full_hybrid_ms = 15.05
-
-        # Compute actual savings
-        if mean_lat > 0:
-            actual_savings_per_url = baseline_full_hybrid_ms - mean_lat
-            actual_savings_per_1000 = actual_savings_per_url * 1000.0
-        else:
-            actual_savings_per_1000 = 0.0
-
-        # Determine if there's a significant discrepancy
-        p99_discrepancy_pct = abs(reported_p99_ms - p99) / max(reported_p99_ms, 1e-6) * 100.0 if p99 > 0 else 0.0
-        savings_discrepancy_pct = abs(reported_cpu_savings_ms - actual_savings_per_1000) / max(reported_cpu_savings_ms, 1e-6) * 100.0 if actual_savings_per_1000 > 0 else 0.0
-
+        # Historical baseline values were hard-coded and are not valid comparison data.
         discrepancy_diagnosis = {
-            "reported_p99_ms": reported_p99_ms,
-            "recalculated_empirical_p99_ms": round(p99, 4),
-            "p99_discrepancy_pct": round(p99_discrepancy_pct, 2),
-            "p99_discrepancy_diagnosis": (
-                f"VERIFIED: p99 {p99:.4f}ms matches reported {reported_p99_ms}ms within tolerance"
-                if p99_discrepancy_pct < P99_DISCREPANCY_THRESHOLD_PCT
-                else f"DISCREPANCY DETECTED: p99 {p99:.4f}ms differs from reported {reported_p99_ms}ms by {p99_discrepancy_pct:.1f}%"
+            "status": "NOT_COMPARABLE",
+            "reason": (
+                "Prior p99 and CPU-savings reference values were hard-coded. "
+                "This run measures only local heuristic processing over curated fixtures."
             ),
-            "reported_cpu_savings_ms_per_1000": reported_cpu_savings_ms,
-            "recalculated_cpu_savings_ms_per_1000": round(actual_savings_per_1000, 1),
-            "savings_discrepancy_pct": round(savings_discrepancy_pct, 2),
-            "savings_discrepancy_diagnosis": (
-                f"VERIFIED: Savings {actual_savings_per_1000:.1f}ms matches reported within tolerance"
-                if savings_discrepancy_pct < SAVINGS_DISCREPANCY_THRESHOLD_PCT
-                else f"DISCREPANCY DETECTED: Savings {actual_savings_per_1000:.1f}ms differs from reported {reported_cpu_savings_ms}ms by {savings_discrepancy_pct:.1f}%"
-            ),
+            "measurement_scope": "LOCAL_CURATED_FIXTURE_SMOKE",
+            "production_performance_claims_allowed": False,
         }
 
         # 7. Workload Classification
-        workload_classification = "BENCHMARK REPLAY ONLY (Benchmark Dataset Evaluation)"
+        workload_classification = "CURATED_FIXTURE_SMOKE_ONLY (not production shadow telemetry)"
         discrepancy_diagnosis["workload_classification"] = workload_classification
 
         # 8. Save Audit Reports
@@ -221,6 +200,9 @@ class ShadowTelemetryAuditor:
 
         logger.info("Audit complete: %s", workload_classification)
         return {
+            "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+            "dataset_kind": "CURATED_FIXTURE",
+            "performance_claims_allowed": False,
             "total_observations": total_obs,
             "counts": {
                 "hard_rules": hard_rules,
@@ -250,7 +232,10 @@ class ShadowTelemetryAuditor:
         """Save all audit artifacts to disk."""
         common_meta = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "audit_version": "1.0.0",
+            "audit_version": "1.1.0",
+            "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+            "dataset_kind": "CURATED_FIXTURE",
+            "performance_claims_allowed": False,
         }
 
         # 1. Raw observations
@@ -276,23 +261,15 @@ class ShadowTelemetryAuditor:
                 "empirical_p95_ms": round(result.p95_ms, 4),
                 "empirical_p99_ms": round(result.p99_ms, 4),
                 "discrepancy_diagnosis": result.discrepancy_diagnosis,
+                "measurement_scope": "LOCAL_CURATED_FIXTURE_SMOKE",
+                "production_performance_claims_allowed": False,
             }, f, indent=2)
 
-        # 3. CPU savings recalculation
-        baseline_full_hybrid_ms = 15.05
-        if result.mean_ms > 0:
-            savings_per_1000 = (baseline_full_hybrid_ms - result.mean_ms) * 1000.0
-            savings_pct = ((baseline_full_hybrid_ms - result.mean_ms) / baseline_full_hybrid_ms) * 100.0
-        else:
-            savings_per_1000 = 0.0
-            savings_pct = 0.0
-
+        # 3. CPU savings are not measurable without a real-model baseline.
         with open(AUDIT_DIR / "cpu_savings_recalculation.json", "w", encoding="utf-8") as f:
             json.dump({
-                "baseline_full_hybrid_ms_per_1000": baseline_full_hybrid_ms * 1000.0,
-                "observed_cascade_ms_per_1000": round(result.mean_ms * 1000.0, 1),
-                "reconciled_savings_ms_per_1000": round(savings_per_1000, 1),
-                "percent_cpu_savings": round(savings_pct, 2),
+                "status": "NOT_MEASURED",
+                "reason": "No real full-hybrid model baseline is executed by this fixture smoke auditor.",
             }, f, indent=2)
 
         # 4. Final Markdown Report
@@ -306,42 +283,31 @@ class ShadowTelemetryAuditor:
     def _generate_markdown_report(cls, result: AuditResult) -> str:
         """Generate a Markdown audit report."""
         total = result.total_observations or 1
-        return f"""# ZeroPhish — Phase 12.1 Shadow Telemetry Integrity Audit Report
+        return f"""# ZeroPhish — Shadow Fixture Telemetry Smoke Audit
 
-## 1. Population Reconciliation & Count Audit
+> **Sample-only.** This audit replays curated fixture URLs through local heuristic/shadow code. It is not production shadow telemetry, a model evaluation, or a rollout gate.
 
-- **Total Evaluated Observations:** **{result.total_observations}**
-- **Hard-Rule Resolutions:** **{result.hard_rules}** ({(result.hard_rules/total)*100:.1f}%)
-- **Heuristic Resolutions:** **{result.heuristics}** ({(result.heuristics/total)*100:.1f}%)
-- **ONNX Baseline Invocations:** **{result.onnx_calls}** ({(result.onnx_calls/total)*100:.1f}%)
-- **URLBERT Deep Invocations:** **{result.urlbert_calls}** ({(result.urlbert_calls/total)*100:.1f}%)
-- **Timeouts / Drops / Errors:** **{result.timeouts} / {result.dropped} / {result.errors}**
+## Fixture execution
+- Dataset kind: **CURATED_FIXTURE**
+- Dataset provenance: **UNVERIFIED**
+- Observations: **{result.total_observations}**
+- Hard-rule / heuristic path counts: {result.hard_rules} / {result.heuristics}
+- Mock ONNX / URLBERT invocation counts: {result.onnx_calls} / {result.urlbert_calls}
 
----
+## Local smoke latency
 
-## 2. Latency Recalculation & Root Cause Diagnosis
+These values are measured only for this local fixture execution. They must not be compared with production latency or described as real model inference latency.
 
-| Metric | Audit Recalculated | Status |
-| :--- | ---: | :--- |
-| **p50 Latency** | **{result.p50_ms:.4f} ms** | 🟢 VERIFIED |
-| **p95 Latency** | **{result.p95_ms:.4f} ms** | 🟢 VERIFIED |
-| **p99 Latency** | **{result.p99_ms:.4f} ms** | 🟢 VERIFIED |
-| **Mean Latency** | **{result.mean_ms:.4f} ms** | 🟢 RECOMPUTED |
+- p50: {result.p50_ms:.4f} ms
+- p95: {result.p95_ms:.4f} ms
+- p99: {result.p99_ms:.4f} ms
+- Mean: {result.mean_ms:.4f} ms
 
-**Discrepancy Diagnosis:** {result.discrepancy_diagnosis.get('p99_discrepancy_diagnosis', 'No discrepancy')}
+## Comparison status
 
----
+**NOT COMPARABLE.** Historical baseline and CPU-savings values were hard-coded. No real-model baseline is available.
 
-## 3. CPU Savings Audit
+## Verdict
 
-- **Baseline Full Hybrid:** 15.05 ms / URL (15,050.0 ms / 1,000 URLs)
-- **Observed Cascade:** {result.mean_ms:.4f} ms / URL ({result.mean_ms * 1000.0:.1f} ms / 1,000 URLs)
-- **Reconciled Savings:** {(15.05 - result.mean_ms) * 1000.0:.1f} ms / 1,000 URLs
-- **Savings Percent:** {((15.05 - result.mean_ms) / 15.05) * 100.0:.1f}%
-
----
-
-## 4. Workload Classification
-
-# **{result.workload_classification}**
+**SAMPLE_FIXTURE_ONLY — performance claims and rollout decisions are not permitted.**
 """
