@@ -1,13 +1,13 @@
 {
-  "heuristics_gates": [
-    15.0,
-    85.0
-  ],
-  "onnx_gates": [
-    0.2,
-    0.8
-  ],
-  "c_fn": 10.0,
-  "c_fp": 1.0,
-  "c_ml": 0.05
+  "status": "EXPERIMENTAL_CONFIGURATION_ONLY",
+  "predictor_type": "MockURLPredictor",
+  "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+  "performance_claims_allowed": false,
+  "thresholds": {
+    "onnx_lower": 0.2,
+    "onnx_upper": 0.8,
+    "heuristics_lower": 15,
+    "heuristics_upper": 85
+  },
+  "reason": "Configuration values are not validated operating thresholds."
 }
