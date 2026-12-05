@@ -531,17 +531,6 @@ class BenchmarkV5Evaluator:
                 "mcnemar": mcnemar,
             }
 
-        # Measure Model Latency & RSS
-        t_lat_start = time.perf_counter()
-        for r in records[:50]:
-            _ = URLNormalizer.to_model_input_form(r.original_url)
-        pre_ms = ((time.perf_counter() - t_lat_start) / 50.0) * 1000.0
-
-        t_inf_start = time.perf_counter()
-        for r in records[:50]:
-            _ = await predictor.predict(r.model_input)
-        inf_ms = ((time.perf_counter() - t_inf_start) / 50.0) * 1000.0
-
         latency_metrics = {
             "status": "NOT_MEASURED",
             "reason": (
