@@ -1,9 +1,12 @@
 {
   "benchmark_id": "url_benchmark_v5",
-  "schema_version": "v5",
-  "generation_timestamp": "2026-12-05T12:57:55.571483+00:00",
-  "dataset_sha256": "ddaddfd4c2200f419160ea0ffb014ec9141484f04b30c67f6caebbf321aec682",
+  "schema_version": "v5-curated-fixture",
+  "dataset_kind": "CURATED_FIXTURE",
+  "source_provenance_status": "UNVERIFIED",
+  "evaluation_eligible": false,
+  "performance_claims_allowed": false,
+  "predictor_type": "MockURLPredictor",
   "total_records": 60,
   "unique_registered_domains": 58,
-  "final_test_frozen": true
+  "live_source_records": 0
 }
