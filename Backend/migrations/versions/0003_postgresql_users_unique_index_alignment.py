@@ -9,7 +9,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0003_postgresql_users_unique_index_alignment"
+revision: str = "0003_clerk_unique_align"
 down_revision: Union[str, None] = "0002_scan_audit_trail"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
