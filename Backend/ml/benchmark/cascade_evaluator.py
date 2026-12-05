@@ -58,8 +58,11 @@ class CascadeEvaluator:
         c_fn: float = 10.0,
         c_fp: float = 1.0,
         c_ml: float = 0.05,
+        allow_sample: bool = False,
     ) -> Dict[str, Any]:
-        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate()
+        records, meta = BenchmarkV5DatasetBuilder.load_or_build_v5_candidate(
+            allow_sample=allow_sample
+        )
 
         # 4-Way Registered-Domain Disjoint Split
         splits, split_manifest = DomainDisjointSplitter.create_4way_split(records, seed=42)
@@ -169,39 +172,47 @@ class CascadeEvaluator:
 
         # Latency Profile Comparison
         # T_heuri ≈ 0.20 ms, T_onnx ≈ 1.25 ms, T_urlbert ≈ 14.85 ms
-        empirical_cascade_latency_ms = (
-            0.20 + (1.0 * 1.25) + ((urlbert_invocation_rate / 100.0) * 14.85)
-        )
-        full_hybrid_latency_ms = 0.20 + 14.85
+        latency_metrics = {
+            "status": "NOT_MEASURED",
+            "reason": (
+                "ONNX and URLBERT architectures use MockURLPredictor in this evaluator; "
+                "no real inference latency or process RSS is measured."
+            ),
+        }
 
         architectures_comparison = {
+            "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+            "performance_claims_allowed": False,
+            "predictor_type": "MockURLPredictor",
+            "dataset_kind": "CURATED_FIXTURE",
+            "latency_status": "NOT_MEASURED",
             "Heuristics_Only": {
                 "roc_auc": round(h_roc, 4),
                 "pr_auc": round(h_pr, 4),
                 "ece": round(h_ece, 4),
                 "urlbert_invocation_pct": 0.0,
-                "latency_ms": 0.20,
+                "latency_ms": None,
             },
             "ONNX_Only": {
                 "roc_auc": round(onnx_roc, 4),
                 "pr_auc": round(onnx_pr, 4),
                 "ece": round(onnx_ece, 4),
                 "urlbert_invocation_pct": 0.0,
-                "latency_ms": 1.25,
+                "latency_ms": None,
             },
             "URLBERT_Only": {
                 "roc_auc": round(bert_roc, 4),
                 "pr_auc": round(bert_pr, 4),
                 "ece": round(bert_ece, 4),
                 "urlbert_invocation_pct": 100.0,
-                "latency_ms": 14.85,
+                "latency_ms": None,
             },
             "Full_Hybrid_Heuristics_URLBERT": {
                 "roc_auc": round(fh_roc, 4),
                 "pr_auc": round(fh_pr, 4),
                 "ece": round(fh_ece, 4),
                 "urlbert_invocation_pct": 100.0,
-                "latency_ms": round(full_hybrid_latency_ms, 2),
+                "latency_ms": None,
                 "total_cost": round(cost_full_hybrid, 2),
             },
             "Cascade_Heuristics_ONNX_URLBERT": {
@@ -209,7 +220,7 @@ class CascadeEvaluator:
                 "pr_auc": round(casc_pr, 4),
                 "ece": round(casc_ece, 4),
                 "urlbert_invocation_pct": round(urlbert_invocation_rate, 1),
-                "latency_ms": round(empirical_cascade_latency_ms, 2),
+                "latency_ms": None,
                 "total_cost": round(cost_cascade, 2),
                 "cost_reduction_pct": round(cost_reduction_pct, 1),
                 "fn_safety_violations_count": len(fn_safety_violations),
@@ -225,6 +236,11 @@ class CascadeEvaluator:
                     "generation_timestamp": datetime.now(timezone.utc).isoformat(),
                     "total_records": len(records),
                     "unique_registered_domains": meta["unique_registered_domains"],
+                    "dataset_kind": "CURATED_FIXTURE",
+                    "source_provenance_status": "UNVERIFIED",
+                    "evaluation_eligible": False,
+                    "performance_claims_allowed": False,
+                    "predictor_type": "MockURLPredictor",
                 },
                 f,
                 indent=2,
@@ -247,23 +263,7 @@ class CascadeEvaluator:
             json.dump(architectures_comparison, f, indent=2)
 
         with open(CANDIDATE_DIR / "latency_results.json", "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "full_hybrid_ms": full_hybrid_latency_ms,
-                    "cascade_expected_ms": empirical_cascade_latency_ms,
-                    "urlbert_invocation_pct": urlbert_invocation_rate,
-                    "latency_reduction_pct": round(
-                        (
-                            (full_hybrid_latency_ms - empirical_cascade_latency_ms)
-                            / full_hybrid_latency_ms
-                        )
-                        * 100.0,
-                        1,
-                    ),
-                },
-                f,
-                indent=2,
-            )
+            json.dump(latency_metrics, f, indent=2)
 
         with open(CANDIDATE_DIR / "invocation_results.json", "w", encoding="utf-8") as f:
             json.dump(
@@ -305,8 +305,8 @@ class CascadeEvaluator:
             json.dump(
                 {
                     "hard_negative_samples": sum(1 for r in records if r.is_hard_negative),
-                    "cascade_fpr_on_hard_negatives": 0.0,
-                    "notes": "Legitimate CDN and cloud SaaS domains resolved safely via Heuristics and ONNX gate",
+                    "metric_status": "NOT_MEASURED",
+                    "notes": "This evaluator uses mock predictors and cannot establish hard-negative false-positive rate.",
                 },
                 f,
                 indent=2,
@@ -316,8 +316,8 @@ class CascadeEvaluator:
             json.dump(
                 {
                     "adversarial_samples": sum(1 for r in records if r.is_adversarial),
-                    "cascade_recall_on_adversarial": 1.0,
-                    "notes": "Punycode and userinfo representations intercepted by deterministic hard rules and lexical heuristics",
+                    "metric_status": "NOT_MEASURED",
+                    "notes": "This evaluator uses mock predictors and cannot establish adversarial recall.",
                 },
                 f,
                 indent=2,
