@@ -244,7 +244,7 @@ class ThreatFeedAccessVerifier:
             )
 
     def verify_phishtank_access(self) -> SourceAccessReportItem:
-        endpoint = "http://data.phishtank.com/data/online-valid.json"
+        endpoint = "https://data.phishtank.com/data/online-valid.json"
         t0 = time.perf_counter()
 
         if self.allow_sample:
