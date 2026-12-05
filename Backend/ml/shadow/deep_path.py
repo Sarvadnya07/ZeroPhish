@@ -164,7 +164,7 @@ class DeepPathValidator:
         logger.info("Starting deep‑path validation against %s", base_url)
 
         # 1. Evaluate Direct Cascade Routing on Curated Vectors
-        cascade = URLDetectionCascade()
+        cascade = URLDetectionCascade(allow_mock=True)
         results: List[ValidationResult] = []
         onnx_invocations = 0
         urlbert_invocations = 0
