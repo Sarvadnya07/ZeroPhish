@@ -45,6 +45,9 @@ def test_dataset_builder_v5_candidate():
     assert len(records) > 0
     assert meta["total_records"] == len(records)
     assert meta["unique_registered_domains"] > 0
+    assert meta["dataset_kind"] == "CURATED_FIXTURE"
+    assert meta["evaluation_eligible"] is False
+    assert meta["live_source_records"] == 0
     assert meta["benign_count"] > 0
     assert meta["phishing_count"] > 0
     assert meta["hard_negative_count"] > 0
@@ -54,6 +57,9 @@ def test_dataset_builder_v5_candidate():
 @pytest.mark.asyncio
 async def test_benchmark_v5_evaluator_and_frozen_artifacts():
     res = await BenchmarkV5Evaluator.evaluate_v5_benchmark(allow_sample=True)
+    assert res["evaluation_status"] == "SAMPLE_FIXTURE_ONLY"
+    assert res["performance_claims_allowed"] is False
+    assert res["predictor_type"] == "MockURLPredictor"
     assert "cohort_results" in res
     assert "CORE_BALANCED" in res["cohort_results"]
     assert "HARD_NEGATIVE" in res["cohort_results"]
