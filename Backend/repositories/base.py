@@ -155,10 +155,6 @@ class AnalyticsRepository(Protocol):
         """Return ML model performance metrics."""
         ...
 
-    async def update_model_metrics(self, fp_delta: int = 0, fn_delta: int = 0) -> None:
-        """Update model metrics with false‑positive/negative deltas."""
-        ...
-
     async def save_false_positive(self, report: Any) -> Any:
         """Save a false‑positive report."""
         ...

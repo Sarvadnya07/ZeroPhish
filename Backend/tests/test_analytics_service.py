@@ -4,8 +4,15 @@ Covers dashboard summary, user scan history, model metrics updates, policy rules
 """
 
 import pytest
+from pydantic import ValidationError
 
-from analytics.models import ConditionType, PolicyAction, PolicyRuleCreate
+from analytics.models import (
+    ConditionType,
+    ModelEvaluationStatus,
+    ModelMetrics,
+    PolicyAction,
+    PolicyRuleCreate,
+)
 from analytics.service import AnalyticsService
 from repositories.factory import reset_repositories
 
@@ -34,6 +41,7 @@ async def test_analytics_record_and_summary():
     summary = await AnalyticsService.dashboard_summary()
     assert summary.total_scans_today >= 1
     assert summary.critical_today >= 1
+    assert summary.model_accuracy is None
 
     feed = await AnalyticsService.threat_feed(limit=10)
     assert len(feed) >= 1
@@ -67,6 +75,12 @@ async def test_analytics_false_positive_workflow():
     assert reviewed_fp.reviewed is True
     assert reviewed_fp.reviewer_id == "admin-99"
 
+    # Reviewing feedback is not a labeled model-evaluation run.
+    metrics = await AnalyticsService.model_metrics()
+    assert metrics.evaluation_status == ModelEvaluationStatus.NOT_EVALUATED
+    assert metrics.accuracy is None
+    assert metrics.false_positive_rate is None
+
 
 async def test_analytics_policy_rules_crud():
     """Test creating, listing, and deleting policy rules."""
@@ -99,11 +113,46 @@ async def test_analytics_user_history_and_risk_score():
     assert isinstance(history, list)
 
 
-async def test_analytics_model_metrics_update():
-    """Test dynamic updates to ML model precision/recall metrics."""
+async def test_analytics_model_metrics_are_not_fabricated():
+    """Operational scans must not be presented as labeled model evaluation."""
     metrics = await AnalyticsService.model_metrics()
-    assert metrics.accuracy > 0.90
 
-    await AnalyticsService.update_model_metrics(fp_delta=1, fn_delta=1)
-    updated_metrics = await AnalyticsService.model_metrics()
-    assert updated_metrics.last_evaluated is not None
+    assert metrics.evaluation_status == ModelEvaluationStatus.NOT_EVALUATED
+    assert metrics.model_id
+    assert metrics.accuracy is None
+    assert metrics.precision is None
+    assert metrics.recall is None
+    assert metrics.f1 is None
+    assert metrics.total_inferences is None
+    assert metrics.avg_latency_ms is None
+    assert metrics.false_positive_rate is None
+    assert metrics.false_negative_rate is None
+    assert metrics.last_evaluated is None
+
+    await AnalyticsService.record_scan(
+        scan_id="operational-scan",
+        sender="example.com",
+        subject="Test",
+        final_score=10.0,
+        verdict="SAFE",
+        category="General",
+        tier1=10,
+        tier2=0,
+        tier3=0,
+    )
+    after_scan = await AnalyticsService.model_metrics()
+    assert after_scan.total_inferences is None
+    assert after_scan.accuracy is None
+
+def test_model_metrics_require_reproducible_evaluation_provenance():
+    with pytest.raises(ValidationError):
+        ModelMetrics(
+            model_id="example/model",
+            accuracy=0.97,
+        )
+
+    with pytest.raises(ValidationError):
+        ModelMetrics(
+            model_id="example/model",
+            evaluation_status=ModelEvaluationStatus.EVALUATED,
+        )

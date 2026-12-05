@@ -12,7 +12,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 # ---------- Enums for type safety ----------
@@ -35,6 +35,11 @@ class PolicyAction(str, Enum):
     QUARANTINE = "quarantine"
     ALERT = "alert"
     ALLOW = "allow"
+
+
+class ModelEvaluationStatus(str, Enum):
+    NOT_EVALUATED = "NOT_EVALUATED"
+    EVALUATED = "EVALUATED"
 
 
 # ---------- Models ----------
@@ -70,17 +75,56 @@ class ThreatFeedItem(BaseModel):
 
 
 class ModelMetrics(BaseModel):
-    """Performance metrics of the ML model used in Tier 2."""
-    model_id: str = Field(..., description="HuggingFace model ID or custom name")
-    accuracy: float = Field(..., ge=0.0, le=1.0)
-    precision: float = Field(..., ge=0.0, le=1.0)
-    recall: float = Field(..., ge=0.0, le=1.0)
-    f1: float = Field(..., ge=0.0, le=1.0)
-    total_inferences: int = Field(..., ge=0)
-    avg_latency_ms: float = Field(..., ge=0.0)
-    false_positive_rate: float = Field(..., ge=0.0, le=1.0)
-    false_negative_rate: float = Field(..., ge=0.0, le=1.0)
-    last_evaluated: datetime = Field(..., description="When these metrics were computed")
+    """Offline evaluation metrics; null until backed by a reproducible run."""
+    model_id: str = Field(..., description="Configured model ID or custom name")
+    evaluation_status: ModelEvaluationStatus = ModelEvaluationStatus.NOT_EVALUATED
+    evaluation_dataset: Optional[str] = Field(
+        None, description="Versioned dataset used for the evaluation"
+    )
+    evaluation_version: Optional[str] = Field(
+        None, description="Evaluation pipeline/version identifier"
+    )
+    evaluation_run_id: Optional[str] = Field(
+        None, description="Immutable CI run or evaluation artifact identifier"
+    )
+    accuracy: Optional[float] = Field(None, ge=0.0, le=1.0)
+    precision: Optional[float] = Field(None, ge=0.0, le=1.0)
+    recall: Optional[float] = Field(None, ge=0.0, le=1.0)
+    f1: Optional[float] = Field(None, ge=0.0, le=1.0)
+    total_inferences: Optional[int] = Field(
+        None, ge=0, description="Measured model calls in the evaluation run"
+    )
+    avg_latency_ms: Optional[float] = Field(None, ge=0.0)
+    false_positive_rate: Optional[float] = Field(None, ge=0.0, le=1.0)
+    false_negative_rate: Optional[float] = Field(None, ge=0.0, le=1.0)
+    last_evaluated: Optional[datetime] = None
+
+    @model_validator(mode="after")
+    def validate_evaluated_metrics(self) -> "ModelMetrics":
+        metric_fields = (
+            "evaluation_dataset",
+            "evaluation_run_id",
+            "accuracy",
+            "precision",
+            "recall",
+            "f1",
+            "total_inferences",
+            "avg_latency_ms",
+            "false_positive_rate",
+            "false_negative_rate",
+            "last_evaluated",
+        )
+        if self.evaluation_status == ModelEvaluationStatus.EVALUATED:
+            missing = [name for name in metric_fields if getattr(self, name) is None]
+            if missing:
+                raise ValueError(
+                    "Evaluated model metrics require: " + ", ".join(missing)
+                )
+        elif any(getattr(self, name) is not None for name in metric_fields):
+            raise ValueError(
+                "Unevaluated model metrics must not contain performance measurements"
+            )
+        return self
 
 
 class FalsePositiveReport(BaseModel):
@@ -133,4 +177,7 @@ class AdminDashboardSummary(BaseModel):
     circuit_breaker_state: str = Field(..., description="CLOSED, OPEN, or HALF_OPEN")
     top_malicious_domains: list[dict[str, Any]] = Field(default_factory=list)
     top_senders: list[dict[str, Any]] = Field(default_factory=list)
-    model_accuracy: float = Field(..., ge=0.0, le=1.0)
+    model_accuracy: Optional[float] = Field(
+        None, ge=0.0, le=1.0,
+        description="Verified offline evaluation accuracy; null until evaluated",
+    )

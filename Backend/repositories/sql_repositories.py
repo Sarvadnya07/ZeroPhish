@@ -143,6 +143,7 @@ from models.gateway_models import GatewayScanResponse, ScanAuditEvent
 from analytics.models import (
     AdminDashboardSummary,
     FalsePositiveReport,
+    ModelEvaluationStatus,
     ModelMetrics,
     PolicyRule,
     ThreatFeedItem,
@@ -649,16 +650,11 @@ class SQLAnalyticsRepository:
         self._session_factory = session_factory
         self._metrics_lock = threading.Lock()
         self._model_metrics = ModelMetrics(
-            model_id="cybersectony/phishing-email-detection-distilbert_v2.1",
-            accuracy=0.972,
-            precision=0.968,
-            recall=0.975,
-            f1=0.971,
-            total_inferences=0,
-            avg_latency_ms=320.0,
-            false_positive_rate=0.032,
-            false_negative_rate=0.025,
-            last_evaluated=_dt.datetime.now(_dt.timezone.utc),
+            model_id=os.getenv(
+                "HF_MODEL_NAME",
+                "cybersectony/phishing-email-detection-distilbert_v2.1",
+            ),
+            evaluation_status=ModelEvaluationStatus.NOT_EVALUATED,
         )
 
     @_async_db
@@ -686,9 +682,6 @@ class SQLAnalyticsRepository:
             except Exception:
                 session.rollback()
                 raise
-        with self._metrics_lock:
-            self._model_metrics.total_inferences += 1
-
     @_async_db
     def get_scan_events(self, limit: int = 10000) -> List[Dict[str, Any]]:
         with self._session_factory() as session:
@@ -820,27 +813,6 @@ class SQLAnalyticsRepository:
         with self._metrics_lock:
             return self._model_metrics.model_copy()
 
-    def _update_model_metrics_sync(self, fp_delta: int = 0, fn_delta: int = 0) -> None:
-        with self._metrics_lock:
-            n = max(self._model_metrics.total_inferences, 1)
-            if fp_delta:
-                self._model_metrics.false_positive_rate = min(
-                    1.0, self._model_metrics.false_positive_rate + fp_delta / n
-                )
-            if fn_delta:
-                self._model_metrics.false_negative_rate = min(
-                    1.0, self._model_metrics.false_negative_rate + fn_delta / n
-                )
-            self._model_metrics.accuracy = max(
-                0.0,
-                1.0 - self._model_metrics.false_positive_rate - self._model_metrics.false_negative_rate,
-            )
-            self._model_metrics.last_evaluated = _dt.datetime.now(_dt.timezone.utc)
-
-    @_async_db
-    def update_model_metrics(self, fp_delta: int = 0, fn_delta: int = 0) -> None:
-        self._update_model_metrics_sync(fp_delta=fp_delta, fn_delta=fn_delta)
-
     @_async_db
     def save_false_positive(self, report: FalsePositiveReport) -> FalsePositiveReport:
         with self._session_factory() as session:
@@ -906,7 +878,6 @@ class SQLAnalyticsRepository:
                 row.reviewer_id = reviewer_id
                 row.resolution = resolution
                 session.commit()
-                self._update_model_metrics_sync(fp_delta=1)
                 return FalsePositiveReport(
                     id=row.id,
                     scan_id=row.scan_id,

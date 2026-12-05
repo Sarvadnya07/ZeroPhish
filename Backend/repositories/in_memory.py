@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
@@ -15,6 +16,7 @@ from typing import Any, Dict, List, Optional
 from analytics.models import (
     AdminDashboardSummary,
     FalsePositiveReport,
+    ModelEvaluationStatus,
     ModelMetrics,
     PolicyRule,
     ThreatFeedItem,
@@ -252,22 +254,16 @@ class InMemoryAnalyticsRepository:
         self._policy_rules: Dict[str, PolicyRule] = {}
         self._lock = asyncio.Lock()
         self._model_metrics = ModelMetrics(
-            model_id="cybersectony/phishing-email-detection-distilbert_v2.1",
-            accuracy=0.972,
-            precision=0.968,
-            recall=0.975,
-            f1=0.971,
-            total_inferences=0,
-            avg_latency_ms=320.0,
-            false_positive_rate=0.032,
-            false_negative_rate=0.025,
-            last_evaluated=datetime.now(timezone.utc),
+            model_id=os.getenv(
+                "HF_MODEL_NAME",
+                "cybersectony/phishing-email-detection-distilbert_v2.1",
+            ),
+            evaluation_status=ModelEvaluationStatus.NOT_EVALUATED,
         )
 
     async def record_scan_event(self, event: Dict[str, Any]) -> None:
         async with self._lock:
             self._scan_events.append(event)
-            self._model_metrics.total_inferences += 1
             logger.debug("Recorded scan event %s (in-memory)", event.get("scan_id"))
 
     async def get_scan_events(self, limit: int = 10000) -> List[Dict[str, Any]]:
@@ -375,27 +371,7 @@ class InMemoryAnalyticsRepository:
 
     async def get_model_metrics(self) -> ModelMetrics:
         async with self._lock:
-            return self._model_metrics
-
-    def _apply_model_metrics_delta(self, fp_delta: int = 0, fn_delta: int = 0) -> None:
-        n = max(self._model_metrics.total_inferences, 1)
-        if fp_delta:
-            self._model_metrics.false_positive_rate = min(
-                1.0, self._model_metrics.false_positive_rate + fp_delta / n
-            )
-        if fn_delta:
-            self._model_metrics.false_negative_rate = min(
-                1.0, self._model_metrics.false_negative_rate + fn_delta / n
-            )
-        self._model_metrics.accuracy = max(
-            0.0,
-            1.0 - self._model_metrics.false_positive_rate - self._model_metrics.false_negative_rate,
-        )
-        self._model_metrics.last_evaluated = datetime.now(timezone.utc)
-
-    async def update_model_metrics(self, fp_delta: int = 0, fn_delta: int = 0) -> None:
-        async with self._lock:
-            self._apply_model_metrics_delta(fp_delta=fp_delta, fn_delta=fn_delta)
+            return self._model_metrics.model_copy()
 
     async def save_false_positive(self, report: FalsePositiveReport) -> FalsePositiveReport:
         async with self._lock:
@@ -420,7 +396,6 @@ class InMemoryAnalyticsRepository:
             fp.reviewed = True
             fp.reviewer_id = reviewer_id
             fp.resolution = resolution
-            self._apply_model_metrics_delta(fp_delta=1)
             logger.debug("Reviewed false positive %s (in-memory)", fp_id)
             return fp
 

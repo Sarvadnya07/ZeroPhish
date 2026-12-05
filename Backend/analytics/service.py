@@ -22,6 +22,7 @@ from repositories.factory import get_analytics_repository
 from .models import (
     AdminDashboardSummary,
     FalsePositiveReport,
+    ModelEvaluationStatus,
     ModelMetrics,
     PolicyRule,
     PolicyRuleCreate,
@@ -139,7 +140,7 @@ class AnalyticsService:
                 circuit_breaker_state="unknown",
                 top_malicious_domains=[],
                 top_senders=[],
-                model_accuracy=0.0,
+                model_accuracy=None,
             )
         except Exception as e:
             logger.error("Error in dashboard_summary: %s", e)
@@ -156,7 +157,7 @@ class AnalyticsService:
                 circuit_breaker_state="unknown",
                 top_malicious_domains=[],
                 top_senders=[],
-                model_accuracy=0.0,
+                model_accuracy=None,
             )
 
     # ---------- Heatmap ----------
@@ -214,44 +215,14 @@ class AnalyticsService:
             logger.error("model_metrics operation timed out")
             return ModelMetrics(
                 model_id="unknown",
-                accuracy=0.0,
-                precision=0.0,
-                recall=0.0,
-                f1=0.0,
-                total_inferences=0,
-                avg_latency_ms=0.0,
-                false_positive_rate=0.0,
-                false_negative_rate=0.0,
-                last_evaluated=datetime.now(timezone.utc),
+                evaluation_status=ModelEvaluationStatus.NOT_EVALUATED,
             )
         except Exception as e:
             logger.error("Error in model_metrics: %s", e)
             return ModelMetrics(
                 model_id="unknown",
-                accuracy=0.0,
-                precision=0.0,
-                recall=0.0,
-                f1=0.0,
-                total_inferences=0,
-                avg_latency_ms=0.0,
-                false_positive_rate=0.0,
-                false_negative_rate=0.0,
-                last_evaluated=datetime.now(timezone.utc),
+                evaluation_status=ModelEvaluationStatus.NOT_EVALUATED,
             )
-
-    @staticmethod
-    async def update_model_metrics(fp_delta: int = 0, fn_delta: int = 0) -> None:
-        """Increment the model's false-positive and false-negative counts with timeout."""
-        try:
-            repo = get_analytics_repository()
-            await asyncio.wait_for(
-                repo.update_model_metrics(fp_delta=fp_delta, fn_delta=fn_delta),
-                timeout=5.0,
-            )
-        except asyncio.TimeoutError:
-            logger.warning("update_model_metrics timed out")
-        except Exception as e:
-            logger.error("Error updating model metrics: %s", e)
 
     @staticmethod
     async def report_false_positive(
