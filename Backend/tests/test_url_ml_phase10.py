@@ -41,6 +41,10 @@ async def test_cascade_stages_and_telemetry():
 async def test_cascade_evaluator_architectures_comparison():
     res = await CascadeEvaluator.evaluate_cascade_architectures(c_fn=10.0, c_fp=1.0, c_ml=0.05, allow_sample=True)
 
+    assert res["evaluation_status"] == "SAMPLE_FIXTURE_ONLY"
+    assert res["performance_claims_allowed"] is False
+    assert res["predictor_type"] == "MockURLPredictor"
+    assert res["latency_status"] == "NOT_MEASURED"
     assert "Heuristics_Only" in res
     assert "ONNX_Only" in res
     assert "URLBERT_Only" in res
