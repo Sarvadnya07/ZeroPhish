@@ -160,7 +160,7 @@ def test_phishtank_feed_uses_https(monkeypatch):
     """PhishTank API keys and feed data must never travel over plaintext HTTP."""
     from ml.data.verifier import ThreatFeedAccessVerifier
 
-    monkeypatch.setenv("PHISHTANK_API_KEY", "test-key-not-a-real-credential")
+    monkeypatch.setenv("PHISHTANK_API_KEY", "test-key/with+reserved-chars")
 
     adapter = PhishTankAdapter()
     adapter.config = AdapterConfig(
@@ -170,15 +170,15 @@ def test_phishtank_feed_uses_https(monkeypatch):
     with patch.object(adapter, "_safe_http_get", return_value=(b"[]", 200, 1.0)) as fetch:
         adapter.fetch_records()
         assert fetch.call_args.args[0] == (
-            "https://data.phishtank.com/data/test-key-not-a-real-credential/online-valid.json.gz"
+            "https://data.phishtank.com/data/test-key%2Fwith%2Breserved-chars/online-valid.json.gz"
         )
 
     verifier = ThreatFeedAccessVerifier(allow_sample=False)
     with patch.object(verifier, "_safe_fetch", return_value=(b"[]", 200, 1.0)) as fetch:
         report = verifier.verify_phishtank_access()
         assert fetch.call_args.args[0] == (
-            "https://data.phishtank.com/data/test-key-not-a-real-credential/online-valid.json"
+            "https://data.phishtank.com/data/test-key%2Fwith%2Breserved-chars/online-valid.json"
         )
         assert report.http_status == 200
         assert report.endpoint_url == "https://data.phishtank.com/data/<redacted>/online-valid.json"
-        assert "test-key-not-a-real-credential" not in report.endpoint_url
+        assert "test-key/with+reserved-chars" not in report.endpoint_url
