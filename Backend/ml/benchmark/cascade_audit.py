@@ -53,6 +53,7 @@ class CascadeIntegrityAuditor:
             onnx_upper_threshold=0.80,
             heuristics_lower_threshold=15.0,
             heuristics_upper_threshold=85.0,
+            allow_mock=True,
         )
 
         mock_pred = MockURLPredictor()
