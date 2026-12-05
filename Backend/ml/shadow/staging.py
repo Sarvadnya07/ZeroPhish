@@ -334,7 +334,8 @@ class StagingShadowEngine:
                 "urlbert_invocation_pct": round((urlbert_calls / total_obs) * 100.0, 2),
             },
             "disagreement_analysis": {
-                "total_disagreements": sum(1 for o in observations if o.disagreement_type != DisagreementTaxonomy.MATCH),
+                "observed_fixture_disagreements": sum(1 for o in observations if o.disagreement_type != DisagreementTaxonomy.MATCH),
+                "total_disagreements": None,
                 "potential_false_negatives": None,
                 "comparison_reference": "Synthetic fixture labels; not ground truth.",
                 "status": "NOT_EVALUATED",
