@@ -1,3 +1,5 @@
+> **DEPRECATED — NOT VALID MODEL-PERFORMANCE EVIDENCE.** This report derives from a curated fixture corpus and MockURLPredictor. Its zero-regression comparison is against a mock reference, not ground truth. Do not use its metrics or readiness conclusion as production evidence.
+
 # ZeroPhish — Phase 9.1 Benchmark Integrity Audit Report
 
 ## 1. Forensic Root Cause Analysis of Latency Discrepancy
