@@ -1,5 +1,6 @@
 {
-  "adversarial_samples": 10,
-  "cascade_recall_on_adversarial": 1.0,
-  "notes": "Punycode and userinfo representations intercepted by deterministic hard rules and lexical heuristics"
+  "status": "NOT_MEASURED",
+  "evaluation_status": "SAMPLE_FIXTURE_ONLY",
+  "performance_claims_allowed": false,
+  "reason": "Mock predictor output on curated fixtures cannot establish adversarial recall."
 }
