@@ -419,6 +419,14 @@ def load_datasets(
         raise ValueError("Unexpected Email Type values in validation CSV.")
     validation["label"] = validation["label"].astype(int)
     validation["text_hash"] = validation["text"].map(sha256_text)
+    if "email_type" in metadata.columns:
+        metadata_labels = metadata["email_type"].astype(str).str.strip().str.lower().map({
+            "phishing email": 1, "safe email": 0, "phishing": 1, "safe": 0,
+        })
+        if metadata_labels.notna().all() and not np.array_equal(
+            metadata_labels.to_numpy(dtype=int), validation["label"].to_numpy(dtype=int)
+        ):
+            raise ValueError("Validation metadata email_type does not align with CSV row labels.")
 
     metadata["source_category"] = metadata["source_category"].astype(str)
     metadata["template_id"] = metadata["template_id"].fillna("unknown").astype(str)
@@ -627,6 +635,14 @@ def main() -> int:
                 f"- {cohort} @ 0.50: n={metrics['sample_count']}, accuracy={metrics['accuracy']:.4f}, "
                 f"precision={metrics['precision']:.4f}, recall={metrics['recall']:.4f}, "
                 f"F1={metrics['f1']:.4f}, ROC-AUC={metrics['roc_auc']}, PR-AUC={metrics['pr_auc']}"
+            )
+        for cohort, values in model["external_holdout"]["threshold_calibrated_on_meajor"].items():
+            metrics = values["metrics"]
+            lines.append(
+                f"- {cohort} @ MeAJOR-calibrated threshold {metrics['threshold']:.4f}: "
+                f"accuracy={metrics['accuracy']:.4f}, precision={metrics['precision']:.4f}, "
+                f"recall={metrics['recall']:.4f}, F1={metrics['f1']:.4f}, "
+                f"FPR={metrics['false_positive_rate']}, FNR={metrics['false_negative_rate']}"
             )
         lines.append("")
     lines.extend([
