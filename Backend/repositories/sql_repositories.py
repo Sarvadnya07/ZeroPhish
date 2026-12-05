@@ -27,11 +27,52 @@ _DB_EXECUTOR: Optional[ThreadPoolExecutor] = ThreadPoolExecutor(
 _DB_EXECUTOR_LOCK = threading.Lock()
 _STATIC_POOL_LOCKS: Dict[int, threading.RLock] = {}
 _STATIC_POOL_LOCKS_GUARD = threading.Lock()
+_DB_EXECUTOR_PID = os.getpid()
+
+
+def _reset_db_executor_after_fork() -> None:
+    """Discard inherited thread-pool state in a forked child process.
+
+    ThreadPoolExecutor worker threads do not survive fork, but its internal
+    thread registry and synchronization primitives are inherited. Reusing that
+    executor can leave child processes waiting forever for work that no thread
+    can execute. Reset all process-local executor/lock state in the child.
+    """
+    global _DB_EXECUTOR
+    global _DB_EXECUTOR_LOCK
+    global _STATIC_POOL_LOCKS
+    global _STATIC_POOL_LOCKS_GUARD
+    global _DB_EXECUTOR_PID
+
+    _DB_EXECUTOR = None
+    _DB_EXECUTOR_LOCK = threading.Lock()
+    _STATIC_POOL_LOCKS = {}
+    _STATIC_POOL_LOCKS_GUARD = threading.Lock()
+    _DB_EXECUTOR_PID = os.getpid()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_db_executor_after_fork)
 
 
 def _get_db_executor() -> ThreadPoolExecutor:
-    """Return the active bounded DB thread pool, recreating if shut down."""
+    """Return a bounded DB thread pool owned by the current process."""
     global _DB_EXECUTOR
+    global _DB_EXECUTOR_LOCK
+    global _STATIC_POOL_LOCKS
+    global _STATIC_POOL_LOCKS_GUARD
+    global _DB_EXECUTOR_PID
+
+    current_pid = os.getpid()
+    if _DB_EXECUTOR_PID != current_pid:
+        # Defensive fallback for process changes where register_at_fork is
+        # unavailable or was not invoked. Never reuse a parent's executor.
+        _DB_EXECUTOR = None
+        _DB_EXECUTOR_LOCK = threading.Lock()
+        _STATIC_POOL_LOCKS = {}
+        _STATIC_POOL_LOCKS_GUARD = threading.Lock()
+        _DB_EXECUTOR_PID = current_pid
+
     with _DB_EXECUTOR_LOCK:
         if _DB_EXECUTOR is None or getattr(_DB_EXECUTOR, "_shutdown", False):
             _DB_EXECUTOR = ThreadPoolExecutor(
