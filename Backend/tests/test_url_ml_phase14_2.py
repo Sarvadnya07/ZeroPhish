@@ -13,7 +13,7 @@ from ml.shadow.deep_path import DeepPathValidator
 
 @pytest.mark.asyncio
 async def test_deep_path_onnx_and_urlbert_invocations():
-    cascade = URLDetectionCascade()
+    cascade = URLDetectionCascade(allow_mock=True)
 
     # Ambiguous Heuristics -> Stage 3 (ONNX invoked)
     res_onnx = await cascade.predict_cascade("https://xn--portal-login.com/session/restore")
