@@ -489,9 +489,9 @@ class PhishTankAdapter(BaseBulkFeedAdapter):
             try:
                 api_key = os.environ.get("PHISHTANK_API_KEY", "")
                 url = (
-                    f"http://data.phishtank.com/data/{api_key}/online-valid.json.gz"
+                    f"https://data.phishtank.com/data/{api_key}/online-valid.json.gz"
                     if api_key
-                    else "http://data.phishtank.com/data/online-valid.json"
+                    else "https://data.phishtank.com/data/online-valid.json"
                 )
                 raw_bytes, status, net_ms = self._safe_http_get(url)
 
