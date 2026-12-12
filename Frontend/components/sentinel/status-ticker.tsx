@@ -1,31 +1,24 @@
 "use client"
 
-import { useEffect, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { Terminal } from "lucide-react"
-import { LOG_MESSAGES } from "@/lib/sentinel-data"
 import type { ScanPhase } from "@/lib/sentinel-data"
 
+// Reports only what the UI actually knows (the scan phase). It previously cycled
+// through scripted lines ("Querying WHOIS database...", "Running Gemini Semantic
+// Analysis...") on a timer regardless of what the backend was doing, which
+// presented fabricated progress as real analysis steps.
+const PHASE_MESSAGES: Record<ScanPhase, string> = {
+  idle: "ZeroPhish standing by...",
+  scanning: "Analysis in progress...",
+  complete: "Analysis complete.",
+}
+
 export function StatusTicker({ phase }: { phase: ScanPhase }) {
-  const [logIndex, setLogIndex] = useState(0)
-
-  useEffect(() => {
-    if (phase !== "scanning") return
-    const interval = setInterval(() => {
-      setLogIndex((prev) => (prev + 1) % LOG_MESSAGES.length)
-    }, 1800)
-    return () => clearInterval(interval)
-  }, [phase])
-
-  const message =
-    phase === "idle"
-      ? "ZeroPhish standing by..."
-      : phase === "scanning"
-        ? LOG_MESSAGES[logIndex]
-        : "Analysis complete."
+  const message = PHASE_MESSAGES[phase]
 
   return (
-    <div className="flex items-center gap-2 rounded-md border border-[hsl(187,100%,47%)]/10 bg-[hsl(0,0%,5%)] px-3 py-2" suppressHydrationWarning>
+    <div role="status" aria-live="polite" className="flex items-center gap-2 rounded-md border border-[hsl(187,100%,47%)]/10 bg-[hsl(0,0%,5%)] px-3 py-2" suppressHydrationWarning>
       <Terminal className="h-3.5 w-3.5 shrink-0 text-[#00F0FF]" />
       <div className="relative overflow-hidden flex-1 h-4">
         <AnimatePresence mode="wait">

@@ -78,6 +78,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [clerkAuth.isLoaded, clerkAuth.isSignedIn, clerkAuth.userId, userLoaded, clerkUser]);
 
+  // Clerk JWTs expire after ~60s; refresh `token` proactively every 45s and on tab focus
+  // so pages reading `useAuth().token` never send an expired session token.
+  useEffect(() => {
+    if (!clerkAuth.isLoaded || !clerkAuth.isSignedIn) return;
+    let active = true;
+    const refresh = () => {
+      clerkAuth.getToken().then((fresh) => {
+        if (active && fresh) setToken(fresh);
+      }).catch(() => {});
+    };
+    const interval = setInterval(refresh, 45_000);
+    const onFocus = () => refresh();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      active = false;
+      clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [clerkAuth.isLoaded, clerkAuth.isSignedIn, clerkAuth]);
+
   const logout = async () => {
     await clerkAuth.signOut();
     setToken(null);

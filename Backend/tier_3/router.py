@@ -93,6 +93,92 @@ class Tier3Router:
                 order.append(fb)
         return order
 
+    async def _run_fallback_chain(
+        self,
+        *,
+        require_vision: bool,
+        timeout_sec: Optional[float],
+        invoke_provider: Any,
+        validate_result: Any = None,
+        empty_msg: str,
+        mode_label: str,
+    ) -> Tuple[Optional[Any], ProviderRawResponse]:
+        active_timeout = timeout_sec or self.timeout_sec
+        execution_order = self._get_execution_order()
+
+        last_error_status: ProviderExecutionStatus = ProviderExecutionStatus.UNAVAILABLE
+        last_error_msg: str = empty_msg
+        last_provider_id: str = self.primary_provider
+        last_model_name: str = "none"
+        attempted_count = 0
+
+        for provider_id in execution_order:
+            provider = self._providers.get(provider_id)
+            if not provider:
+                continue
+            if require_vision and not provider.capabilities.vision:
+                logger.debug("Skipping provider %s (does not satisfy vision requirement)", provider_id)
+                continue
+            if not provider.is_available():
+                logger.debug("%s provider %s is not available (credentials/service missing)", mode_label, provider_id)
+                continue
+
+            attempted_count += 1
+            last_provider_id = provider_id
+            last_model_name = (
+                provider.capabilities.supported_models[0]
+                if provider.capabilities.supported_models
+                else provider_id
+            )
+            logger.info("Executing %s via provider: %s (model: %s)", mode_label, provider_id, last_model_name)
+
+            try:
+                raw_resp = await invoke_provider(provider, active_timeout)
+            except Exception as e:
+                logger.error("Unhandled exception from %s provider %s: %s", mode_label, provider_id, e, exc_info=True)
+                raw_resp = ProviderRawResponse(
+                    provider_id=provider_id,
+                    model=last_model_name,
+                    status=ProviderExecutionStatus.PROVIDER_ERROR,
+                    error_message=f"Unhandled provider exception: {e}",
+                )
+
+            if raw_resp.status == ProviderExecutionStatus.SUCCESS:
+                if validate_result is None:
+                    return raw_resp, raw_resp
+                validated_result = validate_result(raw_resp)
+                if validated_result.category not in ("AI_INVALID_RESPONSE", "AI_PROVIDER_ERROR"):
+                    return validated_result, raw_resp
+                logger.warning(
+                    "Provider %s produced invalid response (%s): %s",
+                    provider_id, validated_result.category, validated_result.reasoning,
+                )
+                last_error_status = ProviderExecutionStatus.INVALID_PAYLOAD
+                last_error_msg = validated_result.reasoning
+                last_provider_id = provider_id
+                last_model_name = raw_resp.model
+                continue
+
+            logger.warning(
+                "%s provider %s failed with status %s: %s",
+                mode_label, provider_id, raw_resp.status.value, raw_resp.error_message,
+            )
+            last_error_status = raw_resp.status
+            last_error_msg = raw_resp.error_message or f"Execution failed ({raw_resp.status.value})"
+            last_provider_id = provider_id
+            last_model_name = raw_resp.model
+
+        if attempted_count == 0:
+            last_error_status = ProviderExecutionStatus.UNAVAILABLE
+            last_error_msg = empty_msg
+
+        return None, ProviderRawResponse(
+            provider_id=last_provider_id,
+            model=last_model_name,
+            status=last_error_status,
+            error_message=last_error_msg,
+        )
+
     async def route_and_execute(
         self,
         prompt: str,
@@ -106,96 +192,25 @@ class Tier3Router:
         Ensures strict fail-safe behavior: on total failure, returns an explicit
         error category with fallback score (50.0) and 0.0 confidence.
         """
-        active_timeout = timeout_sec or self.timeout_sec
         sys_inst = system_instruction or SYSTEM_INSTRUCTION
-        execution_order = self._get_execution_order()
-
-        last_error_status: ProviderExecutionStatus = ProviderExecutionStatus.UNAVAILABLE
-        last_error_msg: str = "No configured Tier 3 providers are available."
-        last_provider_id: str = self.primary_provider
-        last_model_name: str = "none"
-
-        attempted_count = 0
-
-        for provider_id in execution_order:
-            provider = self._providers.get(provider_id)
-            if not provider:
-                continue
-
-            # Check capability requirement
-            if require_vision and not provider.capabilities.vision:
-                logger.debug("Skipping provider %s (does not satisfy vision requirement)", provider_id)
-                continue
-
-            # Check availability
-            if not provider.is_available():
-                logger.debug("Provider %s is not available (credentials/service missing)", provider_id)
-                continue
-
-            attempted_count += 1
-            last_provider_id = provider_id
-            last_model_name = provider.capabilities.supported_models[0] if provider.capabilities.supported_models else provider_id
-
-            logger.info("Executing Tier 3 analysis via provider: %s (model: %s)", provider_id, last_model_name)
-
-            try:
-                raw_resp = await provider.generate_analysis(
-                    prompt=prompt,
-                    system_instruction=sys_inst,
-                    timeout_sec=active_timeout,
-                )
-            except Exception as e:
-                logger.error("Unhandled exception from provider %s: %s", provider_id, e, exc_info=True)
-                raw_resp = ProviderRawResponse(
-                    provider_id=provider_id,
-                    model=last_model_name,
-                    status=ProviderExecutionStatus.PROVIDER_ERROR,
-                    error_message=f"Unhandled provider exception: {e}",
-                )
-
-            # If execution succeeded, validate against canonical schema
-            if raw_resp.status == ProviderExecutionStatus.SUCCESS:
-                validated_result = validate_and_normalize_response(
-                    raw_resp=raw_resp,
-                    original_body=original_body,
-                    fallback_score=self.fallback_score,
-                )
-                # If valid and not an AI_INVALID_RESPONSE error category, return immediately
-                if validated_result.category not in ("AI_INVALID_RESPONSE", "AI_PROVIDER_ERROR"):
-                    return validated_result
-
-                # Schema or validation failure: record and attempt fallback if available
-                logger.warning(
-                    "Provider %s produced invalid response (%s): %s",
-                    provider_id, validated_result.category, validated_result.reasoning
-                )
-                last_error_status = ProviderExecutionStatus.INVALID_PAYLOAD
-                last_error_msg = validated_result.reasoning
-                last_provider_id = provider_id
-                last_model_name = raw_resp.model
-                continue
-
-            # Provider failed (timeout, rate-limit, auth, network)
-            logger.warning(
-                "Provider %s failed with status %s: %s",
-                provider_id, raw_resp.status.value, raw_resp.error_message
-            )
-            last_error_status = raw_resp.status
-            last_error_msg = raw_resp.error_message or f"Execution failed ({raw_resp.status.value})"
-            last_provider_id = provider_id
-            last_model_name = raw_resp.model
-
-        # Fallback chain exhausted or no provider was available
-        if attempted_count == 0:
-            last_error_status = ProviderExecutionStatus.UNAVAILABLE
-            last_error_msg = "No eligible AI provider is configured or available."
-
-        synth_raw = ProviderRawResponse(
-            provider_id=last_provider_id,
-            model=last_model_name,
-            status=last_error_status,
-            error_message=last_error_msg,
+        winner, synth_raw = await self._run_fallback_chain(
+            require_vision=require_vision,
+            timeout_sec=timeout_sec,
+            invoke_provider=lambda p, t: p.generate_analysis(
+                prompt=prompt,
+                system_instruction=sys_inst,
+                timeout_sec=t,
+            ),
+            validate_result=lambda raw: validate_and_normalize_response(
+                raw_resp=raw,
+                original_body=original_body,
+                fallback_score=self.fallback_score,
+            ),
+            empty_msg="No eligible AI provider is configured or available.",
+            mode_label="Tier 3 analysis",
         )
+        if winner is not None:
+            return winner
         return validate_and_normalize_response(
             raw_resp=synth_raw,
             original_body=original_body,
@@ -215,82 +230,18 @@ class Tier3Router:
         Filters strictly for providers declaring capabilities.vision == True.
         Returns normalized ProviderRawResponse.
         """
-        active_timeout = timeout_sec or self.timeout_sec
-        execution_order = self._get_execution_order()
-
-        last_error_status: ProviderExecutionStatus = ProviderExecutionStatus.UNAVAILABLE
-        last_error_msg: str = "No configured vision-capable AI providers are available."
-        last_provider_id: str = self.primary_provider
-        last_model_name: str = "none"
-
-        attempted_count = 0
-
-        for provider_id in execution_order:
-            provider = self._providers.get(provider_id)
-            if not provider:
-                continue
-
-            # Check capability requirement: must have vision
-            if not provider.capabilities.vision:
-                logger.debug("Skipping provider %s (does not declare vision capability)", provider_id)
-                continue
-
-            if not provider.is_available():
-                logger.debug("Vision provider %s is not available (credentials/service missing)", provider_id)
-                continue
-
-            attempted_count += 1
-            last_provider_id = provider_id
-            last_model_name = (
-                provider.capabilities.supported_models[0]
-                if provider.capabilities.supported_models
-                else provider_id
-            )
-
-            logger.info(
-                "Executing multimodal vision analysis via provider: %s (model: %s)",
-                provider_id,
-                last_model_name,
-            )
-
-            try:
-                raw_resp = await provider.generate_multimodal_analysis(
-                    prompt=prompt,
-                    image_bytes=image_bytes,
-                    mime_type=mime_type,
-                    system_instruction=system_instruction,
-                    timeout_sec=active_timeout,
-                )
-            except Exception as e:
-                logger.error("Unhandled exception from vision provider %s: %s", provider_id, e, exc_info=True)
-                raw_resp = ProviderRawResponse(
-                    provider_id=provider_id,
-                    model=last_model_name,
-                    status=ProviderExecutionStatus.PROVIDER_ERROR,
-                    error_message=f"Unhandled provider exception: {e}",
-                )
-
-            if raw_resp.status == ProviderExecutionStatus.SUCCESS:
-                return raw_resp
-
-            logger.warning(
-                "Vision provider %s failed with status %s: %s",
-                provider_id,
-                raw_resp.status.value,
-                raw_resp.error_message,
-            )
-            last_error_status = raw_resp.status
-            last_error_msg = raw_resp.error_message or f"Vision execution failed ({raw_resp.status.value})"
-            last_provider_id = provider_id
-            last_model_name = raw_resp.model
-
-        if attempted_count == 0:
-            last_error_status = ProviderExecutionStatus.UNAVAILABLE
-            last_error_msg = "No eligible vision-capable AI provider is configured or available."
-
-        return ProviderRawResponse(
-            provider_id=last_provider_id,
-            model=last_model_name,
-            status=last_error_status,
-            error_message=last_error_msg,
+        winner, synth_raw = await self._run_fallback_chain(
+            require_vision=True,
+            timeout_sec=timeout_sec,
+            invoke_provider=lambda p, t: p.generate_multimodal_analysis(
+                prompt=prompt,
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+                system_instruction=system_instruction,
+                timeout_sec=t,
+            ),
+            validate_result=None,
+            empty_msg="No eligible vision-capable AI provider is configured or available.",
+            mode_label="multimodal vision analysis",
         )
+        return winner if winner is not None else synth_raw

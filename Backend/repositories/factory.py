@@ -50,112 +50,53 @@ def _get_session_factory():
     return _SessionFactory
 
 
-def get_user_repository() -> UserRepository:
-    global _user_repo
-    if _user_repo is None:
+def _resolve_repository(
+    slot_name: str,
+    sql_cls_name: str,
+    in_memory_cls_name: str,
+    repo_type: Any,
+) -> Any:
+    """Resolve and cache either SQL or InMemory repository implementation."""
+    current = globals()[slot_name]
+    if current is None:
         _check_production_persistence_requirement()
         db_url = os.getenv("DATABASE_URL")
         if db_url:
-            from .sql_repositories import SQLUserRepository
+            from . import sql_repositories
 
-            _user_repo = SQLUserRepository(_get_session_factory())
+            current = getattr(sql_repositories, sql_cls_name)(_get_session_factory())
         else:
-            from .in_memory import InMemoryUserRepository
+            from . import in_memory
 
-            _user_repo = cast(UserRepository, InMemoryUserRepository())
-            logger.info("Using InMemoryUserRepository (no DATABASE_URL).")
-    assert _user_repo is not None
-    return _user_repo
+            current = cast(repo_type, getattr(in_memory, in_memory_cls_name)())
+            logger.info("Using %s (no DATABASE_URL).", in_memory_cls_name)
+        globals()[slot_name] = current
+    assert current is not None
+    return current
+
+
+def get_user_repository() -> UserRepository:
+    return _resolve_repository("_user_repo", "SQLUserRepository", "InMemoryUserRepository", UserRepository)
 
 
 def get_incident_repository() -> IncidentRepository:
-    global _incident_repo
-    if _incident_repo is None:
-        _check_production_persistence_requirement()
-        db_url = os.getenv("DATABASE_URL")
-        if db_url:
-            from .sql_repositories import SQLIncidentRepository
-
-            _incident_repo = SQLIncidentRepository(_get_session_factory())
-        else:
-            from .in_memory import InMemoryIncidentRepository
-
-            _incident_repo = cast(IncidentRepository, InMemoryIncidentRepository())
-            logger.info("Using InMemoryIncidentRepository (no DATABASE_URL).")
-    assert _incident_repo is not None
-    return _incident_repo
+    return _resolve_repository("_incident_repo", "SQLIncidentRepository", "InMemoryIncidentRepository", IncidentRepository)
 
 
 def get_analytics_repository() -> AnalyticsRepository:
-    global _analytics_repo
-    if _analytics_repo is None:
-        _check_production_persistence_requirement()
-        db_url = os.getenv("DATABASE_URL")
-        if db_url:
-            from .sql_repositories import SQLAnalyticsRepository
-
-            _analytics_repo = SQLAnalyticsRepository(_get_session_factory())
-        else:
-            from .in_memory import InMemoryAnalyticsRepository
-
-            _analytics_repo = cast(AnalyticsRepository, InMemoryAnalyticsRepository())
-            logger.info("Using InMemoryAnalyticsRepository (no DATABASE_URL).")
-    assert _analytics_repo is not None
-    return _analytics_repo
+    return _resolve_repository("_analytics_repo", "SQLAnalyticsRepository", "InMemoryAnalyticsRepository", AnalyticsRepository)
 
 
 def get_webhook_repository() -> WebhookRepository:
-    global _webhook_repo
-    if _webhook_repo is None:
-        _check_production_persistence_requirement()
-        db_url = os.getenv("DATABASE_URL")
-        if db_url:
-            from .sql_repositories import SQLWebhookRepository
-
-            _webhook_repo = SQLWebhookRepository(_get_session_factory())
-        else:
-            from .in_memory import InMemoryWebhookRepository
-
-            _webhook_repo = cast(WebhookRepository, InMemoryWebhookRepository())
-            logger.info("Using InMemoryWebhookRepository (no DATABASE_URL).")
-    assert _webhook_repo is not None
-    return _webhook_repo
+    return _resolve_repository("_webhook_repo", "SQLWebhookRepository", "InMemoryWebhookRepository", WebhookRepository)
 
 
 def get_scan_result_repository() -> ScanResultRepository:
-    global _scan_result_repo
-    if _scan_result_repo is None:
-        _check_production_persistence_requirement()
-        db_url = os.getenv("DATABASE_URL")
-        if db_url:
-            from .sql_repositories import SQLScanResultRepository
-
-            _scan_result_repo = SQLScanResultRepository(_get_session_factory())
-        else:
-            from .in_memory import InMemoryScanResultRepository
-
-            _scan_result_repo = cast(ScanResultRepository, InMemoryScanResultRepository())
-            logger.info("Using InMemoryScanResultRepository (no DATABASE_URL).")
-    assert _scan_result_repo is not None
-    return _scan_result_repo
+    return _resolve_repository("_scan_result_repo", "SQLScanResultRepository", "InMemoryScanResultRepository", ScanResultRepository)
 
 
 def get_scan_audit_repository() -> ScanAuditRepository:
-    global _scan_audit_repo
-    if _scan_audit_repo is None:
-        _check_production_persistence_requirement()
-        db_url = os.getenv("DATABASE_URL")
-        if db_url:
-            from .sql_repositories import SQLScanAuditRepository
-
-            _scan_audit_repo = SQLScanAuditRepository(_get_session_factory())
-        else:
-            from .in_memory import InMemoryScanAuditRepository
-
-            _scan_audit_repo = cast(ScanAuditRepository, InMemoryScanAuditRepository())
-            logger.info("Using InMemoryScanAuditRepository (no DATABASE_URL).")
-    assert _scan_audit_repo is not None
-    return _scan_audit_repo
+    return _resolve_repository("_scan_audit_repo", "SQLScanAuditRepository", "InMemoryScanAuditRepository", ScanAuditRepository)
 
 
 

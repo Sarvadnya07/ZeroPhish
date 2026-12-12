@@ -4,6 +4,7 @@ SQLAlchemy repository implementations for durable relational storage.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import datetime as _dt
@@ -189,7 +190,23 @@ def _to_datetime(v: Any) -> Optional[_dt.datetime]:
 from webhooks.models import WebhookDelivery, WebhookSubscription
 
 
-class SQLUserRepository:
+class _SQLSessionMixin:
+    """Shared guarded SQLAlchemy session helper for SQL repositories."""
+
+    _session_factory: Any
+
+    @contextmanager
+    def _guarded_session(self):
+        with self._session_factory() as session:
+            try:
+                yield session
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
+
+
+class SQLUserRepository(_SQLSessionMixin):
     def __init__(self, session_factory):
         self._session_factory = session_factory
 
@@ -287,28 +304,18 @@ class SQLUserRepository:
 
     @_async_db
     def delete(self, user_id: str) -> bool:
-        with self._session_factory() as session:
-            try:
-                u = session.query(UserDB).filter(UserDB.id == user_id).first()
-                if u:
-                    session.delete(u)
-                    session.commit()
-                    return True
-                return False
-            except Exception:
-                session.rollback()
-                raise
+        with self._guarded_session() as session:
+            u = session.query(UserDB).filter(UserDB.id == user_id).first()
+            if u:
+                session.delete(u)
+                return True
+            return False
 
     @_async_db
     def store_token(self, token: str, user_id: str, expires_at: float) -> None:
-        with self._session_factory() as session:
-            try:
-                rec = TokenRevocationDB(token=token, user_id=user_id, expires_at=expires_at)
-                session.merge(rec)
-                session.commit()
-            except Exception:
-                session.rollback()
-                raise
+        with self._guarded_session() as session:
+            rec = TokenRevocationDB(token=token, user_id=user_id, expires_at=expires_at)
+            session.merge(rec)
 
     @_async_db
     def validate_token(self, token: str) -> Optional[UserInDB]:
@@ -328,30 +335,20 @@ class SQLUserRepository:
 
     @_async_db
     def revoke_token(self, token: str) -> None:
-        with self._session_factory() as session:
-            try:
-                rec = session.query(TokenRevocationDB).filter(TokenRevocationDB.token == token).first()
-                if rec:
-                    session.delete(rec)
-                    session.commit()
-            except Exception:
-                session.rollback()
-                raise
+        with self._guarded_session() as session:
+            rec = session.query(TokenRevocationDB).filter(TokenRevocationDB.token == token).first()
+            if rec:
+                session.delete(rec)
 
     @_async_db
     def increment_scan(self, user_id: str, final_score: float) -> None:
-        with self._session_factory() as session:
-            try:
-                u = session.query(UserDB).filter(UserDB.id == user_id).first()
-                if not u:
-                    return
-                u.scan_count += 1
-                n = u.scan_count
-                u.risk_score = ((u.risk_score * (n - 1)) + final_score) / n
-                session.commit()
-            except Exception:
-                session.rollback()
-                raise
+        with self._guarded_session() as session:
+            u = session.query(UserDB).filter(UserDB.id == user_id).first()
+            if not u:
+                return
+            u.scan_count += 1
+            n = u.scan_count
+            u.risk_score = ((u.risk_score * (n - 1)) + final_score) / n
 
 
 class SQLIncidentRepository:

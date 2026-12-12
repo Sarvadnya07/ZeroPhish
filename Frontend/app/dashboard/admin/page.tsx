@@ -8,33 +8,55 @@ export default function AdminPage() {
   const { token, role } = useAuth();
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token || role !== "admin") return;
     setLoading(true);
-    const res = await api.admin.users(token).catch(() => []);
-    setUsers(res);
-    setLoading(false);
+    setError(null);
+    try {
+      setUsers(await api.admin.users(token));
+    } catch (err) {
+      // A failed request must not look like "no users": surface it and keep prior data.
+      setError(err instanceof Error ? err.message : "Failed to load users");
+    } finally {
+      setLoading(false);
+    }
   }, [token, role]);
+
+  const runMutation = async (action: () => Promise<void>, fallback: string) => {
+    setError(null);
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : fallback);
+    }
+  };
 
   useEffect(() => { load(); }, [load]);
 
-  const updateRole = async (id: string, newRole: string) => {
-    if (!token) return;
-    await api.admin.updateUser(id, { role: newRole }, token);
-    setUsers(prev => prev.map(u => u.id === id ? { ...u, role: newRole } : u));
+  const updateRole = (id: string, newRole: string) => {
+    if (!token) return Promise.resolve();
+    return runMutation(async () => {
+      await api.admin.updateUser(id, { role: newRole }, token);
+      setUsers(prev => prev.map(u => u.id === id ? { ...u, role: newRole } : u));
+    }, "Failed to update role");
   };
 
-  const updateStatus = async (id: string, newStatus: string) => {
-    if (!token) return;
-    await api.admin.updateUser(id, { status: newStatus }, token);
-    setUsers(prev => prev.map(u => u.id === id ? { ...u, status: newStatus } : u));
+  const updateStatus = (id: string, newStatus: string) => {
+    if (!token) return Promise.resolve();
+    return runMutation(async () => {
+      await api.admin.updateUser(id, { status: newStatus }, token);
+      setUsers(prev => prev.map(u => u.id === id ? { ...u, status: newStatus } : u));
+    }, "Failed to update status");
   };
 
-  const deleteUser = async (id: string) => {
-    if (!token || !confirm("Are you sure you want to delete this user?")) return;
-    await api.admin.deleteUser(id, token);
-    setUsers(prev => prev.filter(u => u.id !== id));
+  const deleteUser = (id: string) => {
+    if (!token || !confirm("Are you sure you want to delete this user?")) return Promise.resolve();
+    return runMutation(async () => {
+      await api.admin.deleteUser(id, token);
+      setUsers(prev => prev.filter(u => u.id !== id));
+    }, "Failed to delete user");
   };
 
   if (role !== "admin") {
@@ -56,6 +78,19 @@ export default function AdminPage() {
           <h2 className="text-sm font-semibold text-zinc-300">User Management</h2>
         </div>
         
+        {error && (
+          <div role="alert" className="flex items-center justify-between gap-3 border-b border-red-500/30 bg-red-500/10 px-5 py-3 text-sm text-red-300">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={load}
+              className="rounded border border-red-400/40 px-2 py-1 text-xs hover:bg-red-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         {loading ? (
           <div className="flex justify-center py-16"><Loader2 className="w-6 h-6 text-cyan-400 animate-spin" /></div>
         ) : (

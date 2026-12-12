@@ -4,11 +4,11 @@
   "generation_timestamp": "2026-08-24T00:00:00Z",
   "schema_version": "v4",
   "throughput": {
-    "hybrid_pipeline_records_per_sec": 200364.3,
-    "onnx_inference_records_per_sec": 1001821.5,
-    "preprocessing_records_per_sec": 419847.3,
+    "hybrid_pipeline_records_per_sec": 188356.2,
+    "onnx_inference_records_per_sec": 941780.8,
+    "preprocessing_records_per_sec": 396825.4,
     "total_samples": 55,
-    "urlbert_inference_records_per_sec": 200364.3,
+    "urlbert_inference_records_per_sec": 188356.2,
     "warm_memory_rss_mb": 118.4
   },
   "total_records": 55,

@@ -307,3 +307,61 @@ class ScanAuditEventDB(Base):
 
     def __repr__(self) -> str:
         return f"<ScanAuditEventDB id={self.id} event_type={self.event_type} scan_id={self.scan_id}>"
+
+
+# ---------- BYOK AI Provider Credentials & Preferences ----------
+class AIProviderCredentialDB(Base, TimestampMixin):
+    __tablename__ = "ai_provider_credentials"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    label: Mapped[str] = mapped_column(String(128), nullable=False)
+    base_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    selected_model: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    encrypted_api_key: Mapped[str] = mapped_column(Text, nullable=False)
+    key_version: Mapped[str] = mapped_column(String(32), default="v1", server_default="v1", nullable=False)
+    masked_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(64), default="needs_verification", server_default="needs_verification", nullable=False)
+    last_error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    last_error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("idx_byok_user_provider", "user_id", "provider"),
+    )
+
+
+class AISemanticPreferenceDB(Base, TimestampMixin):
+    __tablename__ = "ai_semantic_preferences"
+
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True, index=True)
+    external_ai_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    redact_pii: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", nullable=False)
+    mode: Mapped[str] = mapped_column(String(32), default="manual", server_default="manual", nullable=False)
+    primary_credential_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    primary_model: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    fallback_order_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]", nullable=False)
+    max_input_chars: Mapped[int] = mapped_column(Integer, default=8000, server_default="8000", nullable=False)
+    timeout_sec: Mapped[float] = mapped_column(Float, default=15.0, server_default="15.0", nullable=False)
+
+
+class AIUsageLogDB(Base):
+    __tablename__ = "ai_usage_logs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    credential_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str] = mapped_column(String(256), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(64), nullable=False)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0, server_default="0.0", nullable=False)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("idx_ai_usage_user_created", "user_id", "created_at"),
+    )

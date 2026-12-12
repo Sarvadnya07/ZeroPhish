@@ -119,3 +119,91 @@ class AIProvider(ABC):
             status=ProviderExecutionStatus.INVALID_PAYLOAD,
             error_message=f"Provider {self.capabilities.provider_id} does not support multimodal vision.",
         )
+
+    async def _post_json_completion(
+        self,
+        *,
+        provider_id: str,
+        model_name: str,
+        endpoint: str,
+        payload: Dict[str, Any],
+        timeout_sec: float,
+        extract_content: Any,
+        headers: Optional[Dict[str, str]] = None,
+        map_rate_and_auth: bool = True,
+    ) -> ProviderRawResponse:
+        """Shared HTTPX JSON POST completion helper for REST-based AI providers."""
+        import time
+        import httpx
+
+        start_t = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=timeout_sec) as client:
+                response = await client.post(endpoint, json=payload, headers=headers)
+                latency_ms = (time.perf_counter() - start_t) * 1000.0
+
+                if map_rate_and_auth and response.status_code == 429:
+                    return ProviderRawResponse(
+                        provider_id=provider_id,
+                        model=model_name,
+                        status=ProviderExecutionStatus.RATE_LIMITED,
+                        latency_ms=latency_ms,
+                        http_status_code=429,
+                        error_message=f"{provider_id} rate limit / quota exceeded (HTTP 429)",
+                    )
+                if map_rate_and_auth and response.status_code in (401, 403):
+                    return ProviderRawResponse(
+                        provider_id=provider_id,
+                        model=model_name,
+                        status=ProviderExecutionStatus.AUTH_ERROR,
+                        latency_ms=latency_ms,
+                        http_status_code=response.status_code,
+                        error_message=f"Authentication failed (HTTP {response.status_code})",
+                    )
+                if response.status_code != 200:
+                    return ProviderRawResponse(
+                        provider_id=provider_id,
+                        model=model_name,
+                        status=ProviderExecutionStatus.PROVIDER_ERROR,
+                        latency_ms=latency_ms,
+                        http_status_code=response.status_code,
+                        error_message=f"HTTP {response.status_code}: {response.text[:200]}",
+                    )
+
+                data = response.json()
+                content, err_msg = extract_content(data)
+                if err_msg or not content or not content.strip():
+                    return ProviderRawResponse(
+                        provider_id=provider_id,
+                        model=model_name,
+                        status=ProviderExecutionStatus.INVALID_PAYLOAD,
+                        latency_ms=latency_ms,
+                        error_message=err_msg or "Empty message content in response.",
+                    )
+
+                return ProviderRawResponse(
+                    provider_id=provider_id,
+                    model=model_name,
+                    status=ProviderExecutionStatus.SUCCESS,
+                    raw_text=content,
+                    latency_ms=latency_ms,
+                    http_status_code=200,
+                )
+        except httpx.TimeoutException:
+            latency_ms = (time.perf_counter() - start_t) * 1000.0
+            return ProviderRawResponse(
+                provider_id=provider_id,
+                model=model_name,
+                status=ProviderExecutionStatus.TIMEOUT,
+                latency_ms=latency_ms,
+                error_message=f"Request timed out after {timeout_sec}s",
+            )
+        except Exception as e:
+            latency_ms = (time.perf_counter() - start_t) * 1000.0
+            return ProviderRawResponse(
+                provider_id=provider_id,
+                model=model_name,
+                status=ProviderExecutionStatus.PROVIDER_ERROR,
+                latency_ms=latency_ms,
+                error_message=f"Transport error: {e}",
+            )

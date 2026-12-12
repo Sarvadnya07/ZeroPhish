@@ -92,12 +92,15 @@ class GeminiProvider(AIProvider):
             return ProviderExecutionStatus.AUTH_ERROR
         return ProviderExecutionStatus.PROVIDER_ERROR
 
-    async def generate_analysis(
+    async def _execute_generate(
         self,
-        prompt: str,
-        system_instruction: Optional[str] = None,
-        timeout_sec: float = 2.5,
-        **kwargs: Any,
+        contents: Any,
+        config: types.GenerateContentConfig,
+        timeout_sec: float,
+        *,
+        empty_message: str,
+        timeout_label: str,
+        error_label: str,
     ) -> ProviderRawResponse:
         start_t = time.perf_counter()
 
@@ -128,16 +131,10 @@ class GeminiProvider(AIProvider):
             )
 
         try:
-            config = types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                response_mime_type="application/json",
-                temperature=0.0,
-                max_output_tokens=500,
-            )
             response = await asyncio.wait_for(
                 client.aio.models.generate_content(
                     model=self._model_name,
-                    contents=prompt,
+                    contents=contents,
                     config=config,
                 ),
                 timeout=timeout_sec,
@@ -151,7 +148,7 @@ class GeminiProvider(AIProvider):
                     model=self._model_name,
                     status=ProviderExecutionStatus.INVALID_PAYLOAD,
                     latency_ms=latency_ms,
-                    error_message="Gemini returned empty response text.",
+                    error_message=empty_message,
                 )
 
             return ProviderRawResponse(
@@ -169,7 +166,7 @@ class GeminiProvider(AIProvider):
                 model=self._model_name,
                 status=ProviderExecutionStatus.TIMEOUT,
                 latency_ms=latency_ms,
-                error_message=f"Gemini call timed out after {timeout_sec}s.",
+                error_message=f"{timeout_label} timed out after {timeout_sec}s.",
             )
         except Exception as e:
             latency_ms = (time.perf_counter() - start_t) * 1000.0
@@ -178,8 +175,30 @@ class GeminiProvider(AIProvider):
                 model=self._model_name,
                 status=self._map_exception_status(e),
                 latency_ms=latency_ms,
-                error_message=f"Gemini execution error: {e}",
+                error_message=f"{error_label}: {e}",
             )
+
+    async def generate_analysis(
+        self,
+        prompt: str,
+        system_instruction: Optional[str] = None,
+        timeout_sec: float = 2.5,
+        **kwargs: Any,
+    ) -> ProviderRawResponse:
+        config = types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            response_mime_type="application/json",
+            temperature=0.0,
+            max_output_tokens=500,
+        )
+        return await self._execute_generate(
+            contents=prompt,
+            config=config,
+            timeout_sec=timeout_sec,
+            empty_message="Gemini returned empty response text.",
+            timeout_label="Gemini call",
+            error_label="Gemini execution error",
+        )
 
     async def generate_multimodal_analysis(
         self,
@@ -190,85 +209,18 @@ class GeminiProvider(AIProvider):
         timeout_sec: float = 3.5,
         **kwargs: Any,
     ) -> ProviderRawResponse:
-        start_t = time.perf_counter()
-
-        if not self.is_available():
-            return ProviderRawResponse(
-                provider_id="gemini",
-                model=self._model_name,
-                status=ProviderExecutionStatus.UNAVAILABLE,
-                error_message="Gemini API key is not configured or client failed initialization.",
-            )
-
-        try:
-            client = self._ensure_client()
-            if client is None:
-                return ProviderRawResponse(
-                    provider_id="gemini",
-                    model=self._model_name,
-                    status=ProviderExecutionStatus.UNAVAILABLE,
-                    error_message="Gemini API key is not configured.",
-                )
-        except Exception as e:
-            logger.error("Failed to initialize Gemini client: %s", e)
-            return ProviderRawResponse(
-                provider_id="gemini",
-                model=self._model_name,
-                status=ProviderExecutionStatus.PROVIDER_ERROR,
-                error_message=f"Gemini initialization error: {e}",
-            )
-
-        try:
-            image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
-            config = types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                response_mime_type="application/json",
-                temperature=0.0,
-                max_output_tokens=1024,
-            )
-            response = await asyncio.wait_for(
-                client.aio.models.generate_content(
-                    model=self._model_name,
-                    contents=[image_part, prompt],
-                    config=config,
-                ),
-                timeout=timeout_sec,
-            )
-
-            latency_ms = (time.perf_counter() - start_t) * 1000.0
-            raw_text = getattr(response, "text", None) if response else None
-            if not raw_text:
-                return ProviderRawResponse(
-                    provider_id="gemini",
-                    model=self._model_name,
-                    status=ProviderExecutionStatus.INVALID_PAYLOAD,
-                    latency_ms=latency_ms,
-                    error_message="Gemini returned empty multimodal response text.",
-                )
-
-            return ProviderRawResponse(
-                provider_id="gemini",
-                model=self._model_name,
-                status=ProviderExecutionStatus.SUCCESS,
-                raw_text=raw_text,
-                latency_ms=latency_ms,
-            )
-
-        except asyncio.TimeoutError:
-            latency_ms = (time.perf_counter() - start_t) * 1000.0
-            return ProviderRawResponse(
-                provider_id="gemini",
-                model=self._model_name,
-                status=ProviderExecutionStatus.TIMEOUT,
-                latency_ms=latency_ms,
-                error_message=f"Gemini multimodal call timed out after {timeout_sec}s.",
-            )
-        except Exception as e:
-            latency_ms = (time.perf_counter() - start_t) * 1000.0
-            return ProviderRawResponse(
-                provider_id="gemini",
-                model=self._model_name,
-                status=self._map_exception_status(e),
-                latency_ms=latency_ms,
-                error_message=f"Gemini multimodal execution error: {e}",
-            )
+        image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
+        config = types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            response_mime_type="application/json",
+            temperature=0.0,
+            max_output_tokens=1024,
+        )
+        return await self._execute_generate(
+            contents=[image_part, prompt],
+            config=config,
+            timeout_sec=timeout_sec,
+            empty_message="Gemini returned empty multimodal response text.",
+            timeout_label="Gemini multimodal call",
+            error_label="Gemini multimodal execution error",
+        )
