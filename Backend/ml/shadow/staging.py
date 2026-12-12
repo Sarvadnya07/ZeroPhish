@@ -84,14 +84,21 @@ class StagingShadowEngine:
             logger.warning("Preprocessing failed for %s: %s", url[:50], e)
         pre_ms = (time.perf_counter() - t0) * 1000.0
 
-        # 2. Hard Security Rule Check
-        if host in HARD_RULE_HOSTS:
-            total_lat = (time.perf_counter() - t_wall_start) * 1000.0
-            disag = (
-                DisagreementTaxonomy.MATCH
-                if production_verdict == "CRITICAL"
-                else DisagreementTaxonomy.PRODUCTION_SAFE_CASCADE_MALICIOUS
-            )
+        def _build_observation(
+            *,
+            cascade_verdict: str,
+            cascade_score: float,
+            stage_reached: str,
+            disagreement_type: DisagreementTaxonomy,
+            total_lat: float,
+            heuristic_ms: float = 0.0,
+            onnx_ms: float = 0.0,
+            fusion_ms: float = 0.0,
+            hard_rule_triggered: bool = False,
+            heuristics_resolved: bool = False,
+            onnx_invoked: bool = False,
+            security_override: Optional[str] = None,
+        ) -> ExtendedShadowObservation:
             return ExtendedShadowObservation(
                 observation_id=obs_id,
                 timestamp=ts,
@@ -100,24 +107,44 @@ class StagingShadowEngine:
                 sample_rate=DEFAULT_SAMPLE_RATE,
                 production_verdict=production_verdict,
                 production_score=production_score,
-                cascade_verdict="CRITICAL",
-                cascade_score=100.0,
-                stage_reached=CascadeStage.STAGE_HARD_RULE.value,
-                hard_rule_triggered=True,
+                cascade_verdict=cascade_verdict,
+                cascade_score=cascade_score,
+                stage_reached=stage_reached,
+                hard_rule_triggered=hard_rule_triggered,
+                heuristics_resolved=heuristics_resolved,
+                onnx_invoked=onnx_invoked,
                 status=ShadowStatus.SUCCESS,
                 total_latency_ms=round(total_lat, 4),
                 preprocessing_ms=round(pre_ms, 4),
-                heuristic_ms=0.0,
-                onnx_ms=0.0,
+                heuristic_ms=round(heuristic_ms, 4),
+                onnx_ms=round(onnx_ms, 4),
                 urlbert_ms=0.0,
-                fusion_ms=0.0,
+                fusion_ms=round(fusion_ms, 4),
                 semaphore_wait_ms=0.0,
                 total_wall_ms=round(total_lat, 4),
                 is_cold_start=is_cold_start,
-                disagreement_type=disag,
-                security_override="SSRF_PREVENTION",
+                disagreement_type=disagreement_type,
+                security_override=security_override,
                 url_hash=u_hash,
                 hostname_hash=h_hash,
+            )
+
+        # 2. Hard Security Rule Check
+        if host in HARD_RULE_HOSTS:
+            total_lat = (time.perf_counter() - t_wall_start) * 1000.0
+            disag = (
+                DisagreementTaxonomy.MATCH
+                if production_verdict == "CRITICAL"
+                else DisagreementTaxonomy.PRODUCTION_SAFE_CASCADE_MALICIOUS
+            )
+            return _build_observation(
+                cascade_verdict="CRITICAL",
+                cascade_score=100.0,
+                stage_reached=CascadeStage.STAGE_HARD_RULE.value,
+                disagreement_type=disag,
+                total_lat=total_lat,
+                hard_rule_triggered=True,
+                security_override="SSRF_PREVENTION",
             )
 
         # 3. Heuristics
@@ -135,31 +162,14 @@ class StagingShadowEngine:
             casc_verdict = "CRITICAL" if h_score >= 85.0 else "SAFE"
             total_lat = (time.perf_counter() - t_wall_start) * 1000.0
             disag = cls._classify_disagreement(production_verdict, casc_verdict)
-            return ExtendedShadowObservation(
-                observation_id=obs_id,
-                timestamp=ts,
-                environment="staging",
-                data_provenance="REAL_STAGING",
-                sample_rate=DEFAULT_SAMPLE_RATE,
-                production_verdict=production_verdict,
-                production_score=production_score,
+            return _build_observation(
                 cascade_verdict=casc_verdict,
                 cascade_score=h_score,
                 stage_reached=CascadeStage.STAGE_HEURISTICS.value,
-                heuristics_resolved=True,
-                status=ShadowStatus.SUCCESS,
-                total_latency_ms=round(total_lat, 4),
-                preprocessing_ms=round(pre_ms, 4),
-                heuristic_ms=round(heuri_ms, 4),
-                onnx_ms=0.0,
-                urlbert_ms=0.0,
-                fusion_ms=0.0,
-                semaphore_wait_ms=0.0,
-                total_wall_ms=round(total_lat, 4),
-                is_cold_start=is_cold_start,
                 disagreement_type=disag,
-                url_hash=u_hash,
-                hostname_hash=h_hash,
+                total_lat=total_lat,
+                heuristic_ms=heuri_ms,
+                heuristics_resolved=True,
             )
 
         # 4. ONNX (simulated)
@@ -182,31 +192,16 @@ class StagingShadowEngine:
         total_lat = (time.perf_counter() - t_wall_start) * 1000.0
         disag = cls._classify_disagreement(production_verdict, fusion_verdict)
 
-        return ExtendedShadowObservation(
-            observation_id=obs_id,
-            timestamp=ts,
-            environment="staging",
-            data_provenance="REAL_STAGING",
-            sample_rate=DEFAULT_SAMPLE_RATE,
-            production_verdict=production_verdict,
-            production_score=production_score,
+        return _build_observation(
             cascade_verdict=fusion_verdict,
             cascade_score=fusion_score,
             stage_reached=CascadeStage.STAGE_ONNX.value,
-            onnx_invoked=True,
-            status=ShadowStatus.SUCCESS,
-            total_latency_ms=round(total_lat, 4),
-            preprocessing_ms=round(pre_ms, 4),
-            heuristic_ms=round(heuri_ms, 4),
-            onnx_ms=round(onnx_ms, 4),
-            urlbert_ms=0.0,
-            fusion_ms=round(fusion_ms, 4),
-            semaphore_wait_ms=0.0,
-            total_wall_ms=round(total_lat, 4),
-            is_cold_start=is_cold_start,
             disagreement_type=disag,
-            url_hash=u_hash,
-            hostname_hash=h_hash,
+            total_lat=total_lat,
+            heuristic_ms=heuri_ms,
+            onnx_ms=onnx_ms,
+            fusion_ms=fusion_ms,
+            onnx_invoked=True,
         )
 
     @staticmethod

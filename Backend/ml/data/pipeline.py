@@ -94,7 +94,7 @@ class DatasetRecord(DatasetRecordV3):
         if "url" in data and "url_dedupe_canonical" not in data:
             data["url_dedupe_canonical"] = data["url"]
         if "record_id" not in data:
-            data["record_id"] = hashlib.md5(data.get("url_original", "x").encode()).hexdigest()[:12]
+            data["record_id"] = hashlib.md5(data.get("url_original", "x").encode(), usedforsecurity=False).hexdigest()[:12]
         if "hostname" not in data and "domain" in data:
             data["hostname"] = data["domain"]
         if "tld" not in data:

@@ -85,8 +85,6 @@ class OllamaProvider(AIProvider):
         timeout_sec: float = 2.5,
         **kwargs: Any,
     ) -> ProviderRawResponse:
-        start_t = time.perf_counter()
-
         if not self.is_available():
             return ProviderRawResponse(
                 provider_id="ollama",
@@ -105,63 +103,14 @@ class OllamaProvider(AIProvider):
             "messages": messages,
             "format": "json",
             "stream": False,
-            "options": {
-                "temperature": 0.0,
-            },
+            "options": {"temperature": 0.0},
         }
-
-        endpoint = f"{self._base_url}/api/chat"
-
-        try:
-            async with httpx.AsyncClient(timeout=timeout_sec) as client:
-                response = await client.post(endpoint, json=payload)
-                latency_ms = (time.perf_counter() - start_t) * 1000.0
-
-                if response.status_code != 200:
-                    return ProviderRawResponse(
-                        provider_id="ollama",
-                        model=self._model_name,
-                        status=ProviderExecutionStatus.PROVIDER_ERROR,
-                        latency_ms=latency_ms,
-                        http_status_code=response.status_code,
-                        error_message=f"Ollama returned HTTP {response.status_code}: {response.text[:200]}",
-                    )
-
-                data = response.json()
-                content = data.get("message", {}).get("content", "")
-                if not content or not content.strip():
-                    return ProviderRawResponse(
-                        provider_id="ollama",
-                        model=self._model_name,
-                        status=ProviderExecutionStatus.INVALID_PAYLOAD,
-                        latency_ms=latency_ms,
-                        error_message="Empty message content returned by Ollama.",
-                    )
-
-                return ProviderRawResponse(
-                    provider_id="ollama",
-                    model=self._model_name,
-                    status=ProviderExecutionStatus.SUCCESS,
-                    raw_text=content,
-                    latency_ms=latency_ms,
-                    http_status_code=200,
-                )
-
-        except httpx.TimeoutException:
-            latency_ms = (time.perf_counter() - start_t) * 1000.0
-            return ProviderRawResponse(
-                provider_id="ollama",
-                model=self._model_name,
-                status=ProviderExecutionStatus.TIMEOUT,
-                latency_ms=latency_ms,
-                error_message=f"Ollama request timed out after {timeout_sec}s",
-            )
-        except Exception as e:
-            latency_ms = (time.perf_counter() - start_t) * 1000.0
-            return ProviderRawResponse(
-                provider_id="ollama",
-                model=self._model_name,
-                status=ProviderExecutionStatus.PROVIDER_ERROR,
-                latency_ms=latency_ms,
-                error_message=f"Ollama transport error: {e}",
-            )
+        return await self._post_json_completion(
+            provider_id="ollama",
+            model_name=self._model_name,
+            endpoint=f"{self._base_url}/api/chat",
+            payload=payload,
+            timeout_sec=timeout_sec,
+            extract_content=lambda d: (d.get("message", {}).get("content", ""), None),
+            map_rate_and_auth=False,
+        )

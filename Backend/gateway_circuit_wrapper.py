@@ -64,6 +64,7 @@ async def execute_tier3_with_circuit_breaker(
     tier3_timeout: int,
     sender: Optional[str] = None,
     subject: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> Tier3Result:
     """
     Execute Tier 3 with circuit breaker protection.
@@ -147,6 +148,22 @@ async def execute_tier3_with_circuit_breaker(
             provider="fallback",
             model="none",
         )
+
+    # Check per-user BYOK semantic configuration first when user_id is present
+    if user_id and user_id != "api-key-caller":
+        try:
+            from ai.semantic.service import SemanticAnalysisService
+            byok_res = await SemanticAnalysisService.analyze_for_user(
+                user_id=user_id,
+                body=body,
+                sender=sender,
+                subject=subject,
+                timeout_override=float(tier3_timeout),
+            )
+            if byok_res is not None:
+                return byok_res
+        except Exception as byok_err:
+            logger.warning("BYOK semantic execution error for user %s: %s", user_id, byok_err)
 
     # Fail-fast before touching circuit breaker when no AI provider is configured
     router = get_t3_router()

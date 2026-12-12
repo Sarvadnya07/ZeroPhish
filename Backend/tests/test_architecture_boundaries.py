@@ -109,9 +109,10 @@ def _assert_no_import_from(subdir: str, forbidden: set[str], rule: str) -> None:
 def _parse_imports(source: str) -> tuple[set[str], set[str]]:
     import tempfile, os
 
-    tmp = Path(tempfile.mktemp(suffix=".py"))
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False, encoding="utf-8") as fh:
+        fh.write(source)
+        tmp = Path(fh.name)
     try:
-        tmp.write_text(source)
         return _module_imports(tmp)
     finally:
         os.unlink(tmp)

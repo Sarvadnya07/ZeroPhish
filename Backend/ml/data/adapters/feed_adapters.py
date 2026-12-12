@@ -113,10 +113,14 @@ class BaseBulkFeedAdapter(ThreatFeedAdapter, ABC):
             "Accept-Encoding": "gzip, deflate",
             **(headers or {}),
         }
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme.lower() not in ("http", "https"):
+            raise ValueError(f"Unsupported URL scheme for feed fetch: {parsed.scheme!r}")
+
         req = urllib.request.Request(url, headers=req_headers, method="GET")
 
         try:
-            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as response:
+            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as response:  # nosec B310 - scheme validated to http/https above
                 status = response.status
                 content_len = response.headers.get("Content-Length")
 
@@ -173,7 +177,7 @@ class BaseBulkFeedAdapter(ThreatFeedAdapter, ABC):
             "url": url.strip(),
             "label": label,
             "source": source,
-            "source_record_id": source_record_id or hashlib.md5(f"{source}:{url}".encode()).hexdigest()[:12],
+            "source_record_id": source_record_id or hashlib.md5(f"{source}:{url}".encode(), usedforsecurity=False).hexdigest()[:12],
             "observed_at": observed_at or DEFAULT_OBSERVED_DATE,
             "category": category,
             "is_adversarial": is_adversarial,
@@ -210,7 +214,7 @@ class BaseBulkFeedAdapter(ThreatFeedAdapter, ABC):
         """
         records = []
         for url, date in sample_data:
-            rec_id = hashlib.md5(f"{source}:{url}".encode()).hexdigest()[:12]
+            rec_id = hashlib.md5(f"{source}:{url}".encode(), usedforsecurity=False).hexdigest()[:12]
             records.append(
                 self._build_record(
                     url=url,
@@ -222,6 +226,38 @@ class BaseBulkFeedAdapter(ThreatFeedAdapter, ABC):
                     is_adversarial="adversarial" in source,
                 )
             )
+        return records
+
+    def fetch_sample_records(
+        self,
+        sample_data: List[Tuple[str, str]],
+        *,
+        label: int,
+        source: str,
+        id_prefix: str,
+        category: str,
+        is_adversarial: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """Build deterministic sample dataset records and update telemetry/status."""
+        total_start = time.perf_counter()
+        records = [
+            self._build_record(
+                url=url,
+                label=label,
+                source=source,
+                source_record_id=hashlib.md5(f"{id_prefix}:{url}".encode(), usedforsecurity=False).hexdigest()[:12],
+                observed_at=date,
+                category=category,
+                is_adversarial=is_adversarial,
+            )
+            for url, date in sample_data
+        ]
+        self._last_telemetry = self._create_telemetry(
+            total_start=total_start,
+            bytes_downloaded=len(json.dumps(records).encode("utf-8")),
+            record_count=len(records),
+        )
+        self._last_status = FeedIngestionStatus.SUCCESS
         return records
 
     @staticmethod
@@ -408,7 +444,7 @@ class OpenPhishAdapter(BaseBulkFeedAdapter):
                                 url=line,
                                 label=1,
                                 source="openphish_community",
-                                source_record_id=hashlib.md5(f"openphish:{line}".encode()).hexdigest()[:12],
+                                source_record_id=hashlib.md5(f"openphish:{line}".encode(), usedforsecurity=False).hexdigest()[:12],
                                 observed_at=DEFAULT_OBSERVED_DATE,
                                 category="credential_phishing",
                             )
@@ -584,29 +620,14 @@ class CloudCDNAdapter(BaseBulkFeedAdapter):
     ]
 
     def fetch_records(self) -> List[Dict[str, Any]]:
-        total_start = time.perf_counter()
-        records = []
-        for url, date in self._SAMPLE_DATA:
-            rec_id = hashlib.md5(f"cloudcdn:{url}".encode()).hexdigest()[:12]
-            records.append(
-                self._build_record(
-                    url=url,
-                    label=0,
-                    source="cloud_cdn_benign",
-                    source_record_id=rec_id,
-                    observed_at=date,
-                    category="cloud_infrastructure",
-                    is_adversarial=True,  # These are hard negatives
-                )
-            )
-
-        self._last_telemetry = self._create_telemetry(
-            total_start=total_start,
-            bytes_downloaded=len(json.dumps(records).encode("utf-8")),
-            record_count=len(records),
+        return self.fetch_sample_records(
+            self._SAMPLE_DATA,
+            label=0,
+            source="cloud_cdn_benign",
+            id_prefix="cloudcdn",
+            category="cloud_infrastructure",
+            is_adversarial=True,  # These are hard negatives
         )
-        self._last_status = FeedIngestionStatus.SUCCESS
-        return records
 
     def get_governance(self) -> SourceGovernance:
         return SourceGovernance(
@@ -640,29 +661,14 @@ class AdversarialRedTeamAdapter(BaseBulkFeedAdapter):
     ]
 
     def fetch_records(self) -> List[Dict[str, Any]]:
-        total_start = time.perf_counter()
-        records = []
-        for url, date in self._SAMPLE_DATA:
-            rec_id = hashlib.md5(f"adversarial:{url}".encode()).hexdigest()[:12]
-            records.append(
-                self._build_record(
-                    url=url,
-                    label=1,
-                    source="adversarial_curated",
-                    source_record_id=rec_id,
-                    observed_at=date,
-                    category="adversarial_evasion",
-                    is_adversarial=True,
-                )
-            )
-
-        self._last_telemetry = self._create_telemetry(
-            total_start=total_start,
-            bytes_downloaded=len(json.dumps(records).encode("utf-8")),
-            record_count=len(records),
+        return self.fetch_sample_records(
+            self._SAMPLE_DATA,
+            label=1,
+            source="adversarial_curated",
+            id_prefix="adversarial",
+            category="adversarial_evasion",
+            is_adversarial=True,
         )
-        self._last_status = FeedIngestionStatus.SUCCESS
-        return records
 
     def get_governance(self) -> SourceGovernance:
         return SourceGovernance(

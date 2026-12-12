@@ -364,6 +364,7 @@ class ONNXURLPredictor:
                     resolved_path = hf_hub_download(
                         repo_id=self.model_name,
                         filename="model.onnx",
+                        revision=os.getenv("ZEROPHISH_ONNX_MODEL_REVISION", "main"),
                         local_dir=target_dir,
                     )
                 except Exception as dl_err:

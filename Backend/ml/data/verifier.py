@@ -91,10 +91,13 @@ class ThreatFeedAccessVerifier:
     def _safe_fetch(self, url: str, headers: Optional[Dict[str, str]] = None) -> Tuple[bytes, int, float]:
         """Perform HTTP GET with timeout and size limit, returning (payload, status, elapsed_ms)."""
         t0 = time.perf_counter()
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme.lower() not in ("http", "https"):
+            raise ValueError(f"Unsupported URL scheme: {parsed.scheme!r}")
         req_headers = {"User-Agent": USER_AGENT, **(headers or {})}
         req = urllib.request.Request(url, headers=req_headers, method="GET")
         try:
-            with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT_SEC) as resp:
+            with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT_SEC) as resp:  # nosec B310 - scheme validated to http/https above
                 payload = resp.read(MAX_PAYLOAD_SIZE)
                 return payload, resp.status, (time.perf_counter() - t0) * 1000.0
         except urllib.error.HTTPError as e:

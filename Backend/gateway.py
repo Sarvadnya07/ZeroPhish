@@ -581,53 +581,44 @@ def _spawn_background_task(coro, name: Optional[str] = None) -> asyncio.Task:
     return task
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    logger.info("=" * 60)
-    logger.info("ZeroPhish API Gateway starting...")
-    logger.info("Scoring Formula: T1*%.1f + T2*%.1f + T3*%.1f",
-                CONFIG.weights.tier1, CONFIG.weights.tier2, CONFIG.weights.tier3)
-    logger.info("Tier 3 Timeout: %ds", CONFIG.tier3_timeout)
-    logger.info("Environment: %s", CONFIG.env)
-
-    current_env = resolve_runtime_env(CONFIG.env)
-    is_production = current_env == "production"
-
-    # Fail closed in production if durable persistence is not configured
+async def _validate_production_startup(app: FastAPI, is_production: bool) -> None:
+    """Enforce mandatory production persistence, Redis rate-limiters, and Clerk auth config."""
     if is_production and not os.getenv("DATABASE_URL"):
         logger.critical("FATAL: DATABASE_URL is not set in production mode.")
         raise RuntimeError("DATABASE_URL must be configured in production environment for multi-worker safety.")
 
-    # Fail closed in production if REDIS_URL is not configured for distributed rate limiting & multi-worker SSE propagation
     if is_production and not os.getenv("REDIS_URL"):
         logger.critical("FATAL: REDIS_URL is not set in production mode.")
         raise RuntimeError("REDIS_URL must be configured in production environment for distributed rate limiting and multi-worker SSE event propagation.")
 
-    # In production, verify that the configured Redis rate-limit backend is actively reachable for both limiters
-    if is_production:
-        _lim_inst = getattr(app.state, "limiter", None)
-        _lim_storage = getattr(getattr(_lim_inst, "_limiter", None), "storage", None) if _lim_inst else None
-        if not _lim_storage or not hasattr(_lim_storage, "check") or not _lim_storage.check():
-            logger.critical("FATAL: Redis gateway distributed rate limiter storage is unreachable during production startup.")
-            raise RuntimeError("Redis gateway rate limiter storage failed connectivity check in production environment.")
-        
-        try:
-            from security.dependencies import limiter as sec_limiter
-            _sec_storage = getattr(getattr(sec_limiter, "_limiter", None), "storage", None)
-            if not _sec_storage or not hasattr(_sec_storage, "check") or not _sec_storage.check():
-                logger.critical("FATAL: Redis security dependency rate limiter storage is unreachable during production startup.")
-                raise RuntimeError("Redis security dependency rate limiter storage failed connectivity check in production environment.")
-        except Exception as _sec_lim_err:
-            logger.critical("FATAL: Security dependency rate limiter check failed: %s", _sec_lim_err)
-            raise RuntimeError(f"Security dependency rate limiter check failed in production: {_sec_lim_err}")
+    if not is_production:
+        return
 
-        logger.info("Verified Redis distributed rate limiter connectivity for all limiters during production startup.")
+    _lim_inst = getattr(app.state, "limiter", None)
+    _lim_storage = getattr(getattr(_lim_inst, "_limiter", None), "storage", None) if _lim_inst else None
+    if not _lim_storage or not hasattr(_lim_storage, "check") or not _lim_storage.check():
+        logger.critical("FATAL: Redis gateway distributed rate limiter storage is unreachable during production startup.")
+        raise RuntimeError("Redis gateway rate limiter storage failed connectivity check in production environment.")
 
-        if EXTENSIONS_AVAILABLE:
-            from auth.clerk import ClerkTokenVerifier
-            ClerkTokenVerifier.validate_production_config()
+    try:
+        from security.dependencies import limiter as sec_limiter
+        _sec_storage = getattr(getattr(sec_limiter, "_limiter", None), "storage", None)
+        if not _sec_storage or not hasattr(_sec_storage, "check") or not _sec_storage.check():
+            logger.critical("FATAL: Redis security dependency rate limiter storage is unreachable during production startup.")
+            raise RuntimeError("Redis security dependency rate limiter storage failed connectivity check in production environment.")
+    except Exception as _sec_lim_err:
+        logger.critical("FATAL: Security dependency rate limiter check failed: %s", _sec_lim_err)
+        raise RuntimeError(f"Security dependency rate limiter check failed in production: {_sec_lim_err}")
 
-    # Initialize cross-worker SSE Pub/Sub transport
+    logger.info("Verified Redis distributed rate limiter connectivity for all limiters during production startup.")
+
+    if EXTENSIONS_AVAILABLE:
+        from auth.clerk import ClerkTokenVerifier
+        ClerkTokenVerifier.validate_production_config()
+
+
+async def _warmup_startup_resources(is_production: bool) -> None:
+    """Start cross-worker SSE Pub/Sub transport and pre-warm Tier 2 ML inference."""
     try:
         await start_sse_pubsub()
     except Exception as _pubsub_err:
@@ -635,7 +626,6 @@ async def lifespan(app: FastAPI):
         if is_production:
             raise RuntimeError(f"Failed to start Redis Pub/Sub in production: {_pubsub_err}")
 
-    # Pre-warm Tier 2 DistilBERT ML model
     try:
         try:
             from tier_2.ml_model import get_ml_model
@@ -648,15 +638,14 @@ async def lifespan(app: FastAPI):
     except Exception as _warmup_err:
         logger.debug("Tier 2 ML model pre-warm skipped or deferred: %s", _warmup_err)
 
-    yield
-    logger.info("ZeroPhish API Gateway shutting down...")
-    # 1. Stop cross-worker SSE Pub/Sub
+
+async def _shutdown_cleanup(app: FastAPI) -> None:
+    """Gracefully tear down Pub/Sub, background tasks, HTTP clients, limiters, and DB pools."""
     try:
         await stop_sse_pubsub()
     except Exception as e:
         logger.debug("Error stopping Redis Pub/Sub SSE transport: %s", e)
 
-    # 2. Drain/cancel active background tasks
     if _background_tasks:
         logger.info("Draining %d active background tasks...", len(_background_tasks))
         try:
@@ -674,7 +663,6 @@ async def lifespan(app: FastAPI):
                 logger.warning("Timed out waiting for background tasks to drain.")
         _background_tasks.clear()
 
-    # 3. Close webhook client
     if EXTENSIONS_AVAILABLE:
         try:
             from webhooks.service import _close_client
@@ -682,15 +670,12 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.debug("Error closing webhook client: %s", e)
 
-    # 4. Close cache backend
     try:
         from repositories.factory import close_cache_backend
         await close_cache_backend()
     except Exception as e:
         logger.debug("Error closing cache backend: %s", e)
 
-    # 5. Close rate limiter storage connections independently
-    # 5a. Gateway limiter teardown
     try:
         _limiter_inst = getattr(app.state, "limiter", None)
         if _limiter_inst and hasattr(_limiter_inst, "_limiter"):
@@ -705,18 +690,15 @@ async def lifespan(app: FastAPI):
     except Exception as _gw_close_err:
         logger.warning("Error during gateway rate limiter teardown: %s", _gw_close_err)
 
-    # 5b. Security dependency limiter teardown (must run even if gateway limiter teardown failed)
     try:
         from security.dependencies import close_security_limiter
         close_security_limiter()
     except Exception as _sec_close_err:
         logger.warning("Error during security dependency rate limiter teardown: %s", _sec_close_err)
 
-    # 6. Clear SSE subscribers
     _sse_subscribers.clear()
     _sse_subscriber_overflows.clear()
 
-    # 7. Dispose database connection pool & shut down bounded DB thread pool
     try:
         from infrastructure.database import close_db
         close_db()
@@ -728,6 +710,24 @@ async def lifespan(app: FastAPI):
         shutdown_db_executor(wait=True)
     except Exception as _exec_close_err:
         logger.warning("Error shutting down DB thread pool: %s", _exec_close_err)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("=" * 60)
+    logger.info("ZeroPhish API Gateway starting...")
+    logger.info("Scoring Formula: T1*%.1f + T2*%.1f + T3*%.1f",
+                CONFIG.weights.tier1, CONFIG.weights.tier2, CONFIG.weights.tier3)
+    logger.info("Tier 3 Timeout: %ds", CONFIG.tier3_timeout)
+    logger.info("Environment: %s", CONFIG.env)
+
+    is_production = resolve_runtime_env(CONFIG.env) == "production"
+    await _validate_production_startup(app, is_production)
+    await _warmup_startup_resources(is_production)
+
+    yield
+    logger.info("ZeroPhish API Gateway shutting down...")
+    await _shutdown_cleanup(app)
 
 # ---------- FastAPI App ----------
 app = FastAPI(
@@ -920,6 +920,12 @@ if EXTENSIONS_AVAILABLE:
     app.include_router(analytics_router)
     app.include_router(awareness_router)
     app.include_router(vision_router)
+
+try:
+    from ai.router import router as ai_router
+    app.include_router(ai_router)
+except Exception as _ai_router_err:
+    logger.warning("BYOK AI router unavailable: %s", _ai_router_err)
 
 # ---------- Internal State ----------
 # In‑process scan time tracking and SSE subscribers
@@ -1506,6 +1512,195 @@ async def execute_tier2(sender: str, body: str, links: List[str]) -> Tier2Result
         )
 
 # ---------- Tier 3 Finalization ----------
+async def _execute_tier3_with_fallback(
+    email_body: str,
+    sender: Optional[str],
+    subject: Optional[str],
+    user_id: Optional[str] = None,
+) -> Tier3Result:
+    """Execute Tier 3 AI analysis through circuit breaker with fail-safe fallback."""
+    from typing import Any, cast
+
+    try:
+        return await execute_tier3_with_circuit_breaker(
+            body=email_body,
+            circuit_breaker=cast(Any, tier3_circuit_breaker),
+            tier3_timeout=CONFIG.tier3_timeout,
+            sender=sender,
+            subject=subject,
+            user_id=user_id,
+        )
+    except (ValueError, TypeError, RuntimeError, asyncio.TimeoutError, OSError) as e:
+        logger.error("Tier 3 finalization failed: %s", e, exc_info=True)
+        status_val = TierStatus.TIMEOUT if isinstance(e, asyncio.TimeoutError) else TierStatus.FAILED
+        cat_val = "AI_TIMEOUT" if status_val == TierStatus.TIMEOUT else "AI_PROVIDER_ERROR"
+        return Tier3Result(
+            score=50,
+            category=cat_val,
+            reasoning=f"Tier 3 failed: {type(e).__name__}",
+            flagged_phrases=[],
+            status=status_val,
+            confidence=0.0,
+            requires_visual_check=False,
+            execution_time_ms=0.0,
+        )
+
+
+async def _run_vision_step(
+    tier3_result: Tier3Result,
+    screenshot_b64: Optional[str],
+    links: Optional[List[str]],
+    subject: Optional[str],
+) -> Optional[Any]:
+    """Run optional Tier 4 screenshot analysis or mark visual_required when requested."""
+    primary_link = links[0] if (links and len(links) > 0) else None
+    if screenshot_b64:
+        try:
+            from vision.service import VisionService
+            v_service = VisionService()
+            return await v_service.analyze_screenshot(
+                image_b64=screenshot_b64,
+                url=primary_link,
+                title=subject,
+            )
+        except Exception as v_err:
+            logger.warning("Vision execution failed in gateway finalizer: %s", v_err)
+            from vision.models import VisionAnalysisResult, VisionStatus
+            return VisionAnalysisResult(
+                status=VisionStatus.FAILED,
+                visual_score=None,
+                confidence=0.0,
+                visual_category="ERROR",
+                findings=[f"Vision finalizer error: {v_err}"],
+                error_category="VISION_EXCEPTION",
+            )
+    if tier3_result.requires_visual_check:
+        from vision.models import VisionAnalysisResult, VisionStatus
+        return VisionAnalysisResult(
+            status=VisionStatus.VISUAL_REQUIRED,
+            visual_score=None,
+            confidence=0.0,
+            visual_category="AUTHENTICATION_PORTAL",
+            findings=["Visual verification required by Tier 3 AI, but screenshot was unavailable."],
+            requires_followup=True,
+        )
+    return None
+
+
+def _compute_scan_elapsed_ms(scan_id: str, existing: GatewayScanResponse) -> Optional[float]:
+    if scan_id in scan_started_at:
+        return (time.perf_counter() - scan_started_at[scan_id]) * 1000
+    if getattr(existing, "timestamp", None):
+        try:
+            ts = existing.timestamp
+            if isinstance(ts, str):
+                ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            now = datetime.now(timezone.utc)
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            return max(0.0, (now - ts).total_seconds() * 1000)
+        except Exception:
+            return None
+    return None
+
+
+async def _record_completion_audit(
+    *,
+    scan_id: str,
+    corr_id: str,
+    actor_id: Optional[str],
+    tenant_id: Optional[str],
+    tier3_result: Tier3Result,
+    fusion_res: Any,
+    total_ms: Optional[float],
+    layers_completed: int,
+) -> None:
+    if tier3_result.status == TierStatus.TIMEOUT:
+        audit_ev_type = SecurityEventType.SCAN_TIMEOUT
+        new_state_str = "TIMEOUT"
+        err_cat = tier3_result.category or "AI_TIMEOUT"
+        ev_level = logging.WARNING
+    elif tier3_result.status == TierStatus.FAILED:
+        audit_ev_type = SecurityEventType.SCAN_FAILED
+        new_state_str = "FAILED"
+        err_cat = tier3_result.category or "AI_PROVIDER_ERROR"
+        ev_level = logging.ERROR
+    else:
+        audit_ev_type = SecurityEventType.SCAN_COMPLETED
+        new_state_str = "COMPLETED"
+        err_cat = None
+        ev_level = logging.INFO
+
+    try:
+        await _record_scan_audit_event(
+            event_type=audit_ev_type,
+            scan_id=scan_id,
+            correlation_id=corr_id,
+            actor_id=actor_id,
+            tenant_id=tenant_id,
+            previous_state="PROCESSING",
+            new_state=new_state_str,
+            verdict=fusion_res.verdict,
+            score=fusion_res.final_score,
+            duration_ms=total_ms,
+            error_category=err_cat,
+            provenance=WORKER_ID,
+            details={
+                "layers_completed": layers_completed,
+                "tier3_status": str(tier3_result.status.value if hasattr(tier3_result.status, "value") else tier3_result.status),
+            },
+            level=ev_level,
+        )
+    except Exception as audit_err:
+        logger.error("Failed to record finalization audit event for scan %s: %s", scan_id, audit_err)
+
+
+async def _dispatch_completion_side_effects(
+    *,
+    scan_id: str,
+    updated: GatewayScanResponse,
+    existing: GatewayScanResponse,
+    tier3_result: Tier3Result,
+    fusion_res: Any,
+    sender_meta: str,
+    subject_meta: str,
+) -> None:
+    if not EXTENSIONS_AVAILABLE:
+        return
+
+    payload = updated.model_dump(mode="json")
+
+    async def _fire_webhooks(pl: dict, v: str) -> None:
+        try:
+            await WebhookService.fire(WebhookEventType.SCAN_COMPLETE, pl)
+            if v == "CRITICAL":
+                await WebhookService.fire(WebhookEventType.SCAN_CRITICAL, pl)
+            elif v == "SUSPICIOUS":
+                await WebhookService.fire(WebhookEventType.SCAN_SUSPICIOUS, pl)
+        except Exception as wh_err:
+            logger.warning("Background webhook delivery error for scan %s: %s", scan_id, wh_err)
+
+    try:
+        _spawn_background_task(_fire_webhooks(payload, fusion_res.verdict), name=f"webhook-fire-{scan_id}")
+    except Exception as task_err:
+        logger.warning("Unable to spawn webhook task for scan %s: %s", scan_id, task_err)
+
+    try:
+        await AnalyticsService.record_scan(
+            scan_id=scan_id,
+            sender=sender_meta,
+            subject=subject_meta,
+            final_score=fusion_res.final_score,
+            verdict=fusion_res.verdict,
+            category=updated.tier2.threat_details.category if updated.tier2 and updated.tier2.threat_details else "Unknown",
+            tier1=float(existing.tier1.score) if existing.tier1 and existing.tier1.score is not None else 0.0,
+            tier2=float(existing.tier2.score) if existing.tier2 and existing.tier2.score is not None else 0.0,
+            tier3=float(tier3_result.score) if tier3_result and tier3_result.score is not None else 0.0,
+        )
+    except (TypeError, ValueError, RuntimeError, OSError) as e:
+        logger.error("Analytics recording error for scan %s: %s", scan_id, e)
+
+
 async def _finalize_tier3(
     scan_id: str,
     email_body: str,
@@ -1521,68 +1716,8 @@ async def _finalize_tier3(
     """Background task: complete Tier 3 & optional Vision, update scan result, cache, audit, and notify."""
     corr_id = correlation_id or str(uuid.uuid4())
     try:
-        try:
-            # CircuitBreaker implementation may not strictly match the protocol used
-            # by the wrapper; cast to Any to satisfy type checkers while preserving
-            # runtime behavior.
-            from typing import Any, cast
-
-            tier3_result = await execute_tier3_with_circuit_breaker(
-                body=email_body,
-                circuit_breaker=cast(Any, tier3_circuit_breaker),
-                tier3_timeout=CONFIG.tier3_timeout,
-                sender=sender,
-                subject=subject,
-            )
-        except (ValueError, TypeError, RuntimeError, asyncio.TimeoutError, OSError) as e:
-            logger.error("Tier 3 finalization failed: %s", e, exc_info=True)
-            status_val = TierStatus.TIMEOUT if isinstance(e, asyncio.TimeoutError) else TierStatus.FAILED
-            cat_val = "AI_TIMEOUT" if status_val == TierStatus.TIMEOUT else "AI_PROVIDER_ERROR"
-            tier3_result = Tier3Result(
-                score=50,
-                category=cat_val,
-                reasoning=f"Tier 3 failed: {type(e).__name__}",
-                flagged_phrases=[],
-                status=status_val,
-                confidence=0.0,
-                requires_visual_check=False,
-                execution_time_ms=0.0,
-            )
-
-        # Tier 4: Vision Analysis lifecycle
-        vision_result: Optional[VisionAnalysisResult] = None
-        primary_link = links[0] if (links and len(links) > 0) else None
-
-        if screenshot_b64:
-            try:
-                from vision.service import VisionService
-                v_service = VisionService()
-                vision_result = await v_service.analyze_screenshot(
-                    image_b64=screenshot_b64,
-                    url=primary_link,
-                    title=subject,
-                )
-            except Exception as v_err:
-                logger.warning("Vision execution failed in gateway finalizer: %s", v_err)
-                from vision.models import VisionAnalysisResult, VisionStatus
-                vision_result = VisionAnalysisResult(
-                    status=VisionStatus.FAILED,
-                    visual_score=None,
-                    confidence=0.0,
-                    visual_category="ERROR",
-                    findings=[f"Vision finalizer error: {v_err}"],
-                    error_category="VISION_EXCEPTION",
-                )
-        elif tier3_result.requires_visual_check:
-            from vision.models import VisionAnalysisResult, VisionStatus
-            vision_result = VisionAnalysisResult(
-                status=VisionStatus.VISUAL_REQUIRED,
-                visual_score=None,
-                confidence=0.0,
-                visual_category="AUTHENTICATION_PORTAL",
-                findings=["Visual verification required by Tier 3 AI, but screenshot was unavailable."],
-                requires_followup=True,
-            )
+        tier3_result = await _execute_tier3_with_fallback(email_body, sender, subject, user_id=actor_id)
+        vision_result = await _run_vision_step(tier3_result, screenshot_b64, links, subject)
 
         scan_repo = get_scan_result_repository()
         async with scan_results_lock:
@@ -1600,21 +1735,7 @@ async def _finalize_tier3(
                 established_verdict=existing.verdict.value if hasattr(existing.verdict, "value") else str(existing.verdict),
             )
 
-            total_ms = None
-            if scan_id in scan_started_at:
-                total_ms = (time.perf_counter() - scan_started_at[scan_id]) * 1000
-            elif getattr(existing, "timestamp", None):
-                try:
-                    ts = existing.timestamp
-                    if isinstance(ts, str):
-                        ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                    now = datetime.now(timezone.utc)
-                    if ts.tzinfo is None:
-                        ts = ts.replace(tzinfo=timezone.utc)
-                    total_ms = max(0.0, (now - ts).total_seconds() * 1000)
-                except Exception:
-                    total_ms = None
-
+            total_ms = _compute_scan_elapsed_ms(scan_id, existing)
             sender_meta = existing.sender or sender or "unknown@unknown.com"
             subject_meta = existing.subject or subject or "No Subject"
 
@@ -1638,47 +1759,17 @@ async def _finalize_tier3(
             })
             await scan_repo.save(scan_id, updated)
 
-            # Record durable audit event for completion or failure/timeout
-            if tier3_result.status == TierStatus.TIMEOUT:
-                audit_ev_type = SecurityEventType.SCAN_TIMEOUT
-                new_state_str = "TIMEOUT"
-                err_cat = tier3_result.category or "AI_TIMEOUT"
-                ev_level = logging.WARNING
-            elif tier3_result.status == TierStatus.FAILED:
-                audit_ev_type = SecurityEventType.SCAN_FAILED
-                new_state_str = "FAILED"
-                err_cat = tier3_result.category or "AI_PROVIDER_ERROR"
-                ev_level = logging.ERROR
-            else:
-                audit_ev_type = SecurityEventType.SCAN_COMPLETED
-                new_state_str = "COMPLETED"
-                err_cat = None
-                ev_level = logging.INFO
+            await _record_completion_audit(
+                scan_id=scan_id,
+                corr_id=corr_id,
+                actor_id=actor_id,
+                tenant_id=tenant_id,
+                tier3_result=tier3_result,
+                fusion_res=fusion_res,
+                total_ms=total_ms,
+                layers_completed=layers_completed,
+            )
 
-            try:
-                await _record_scan_audit_event(
-                    event_type=audit_ev_type,
-                    scan_id=scan_id,
-                    correlation_id=corr_id,
-                    actor_id=actor_id,
-                    tenant_id=tenant_id,
-                    previous_state="PROCESSING",
-                    new_state=new_state_str,
-                    verdict=fusion_res.verdict,
-                    score=fusion_res.final_score,
-                    duration_ms=total_ms,
-                    error_category=err_cat,
-                    provenance=WORKER_ID,
-                    details={
-                        "layers_completed": layers_completed,
-                        "tier3_status": str(tier3_result.status.value if hasattr(tier3_result.status, "value") else tier3_result.status),
-                    },
-                    level=ev_level,
-                )
-            except Exception as audit_err:
-                logger.error("Failed to record finalization audit event for scan %s: %s", scan_id, audit_err)
-
-            # Cache completed result
             if cache_key:
                 try:
                     cache = get_cache_backend()
@@ -1686,7 +1777,6 @@ async def _finalize_tier3(
                 except (TypeError, ValueError, RuntimeError, OSError) as e:
                     logger.debug("Failed to cache scan %s: %s", scan_id, e)
 
-            # Notify dashboard
             try:
                 _spawn_background_task(
                     _notify_live_dashboard(updated, sender_meta, subject_meta),
@@ -1695,42 +1785,15 @@ async def _finalize_tier3(
             except RuntimeError as exc:
                 logger.warning("Unable to schedule live dashboard task for scan %s: %s", scan_id, exc)
 
-        # Fire webhooks in background and record analytics (outside the lock)
-        if EXTENSIONS_AVAILABLE:
-            payload = updated.model_dump(mode="json")
-
-            async def _fire_webhooks(pl: dict, v: str) -> None:
-                try:
-                    await WebhookService.fire(WebhookEventType.SCAN_COMPLETE, pl)
-                    if v == "CRITICAL":
-                        await WebhookService.fire(WebhookEventType.SCAN_CRITICAL, pl)
-                    elif v == "SUSPICIOUS":
-                        await WebhookService.fire(WebhookEventType.SCAN_SUSPICIOUS, pl)
-                except Exception as wh_err:
-                    logger.warning("Background webhook delivery error for scan %s: %s", scan_id, wh_err)
-
-            final_verdict = fusion_res.verdict
-            final_score = fusion_res.final_score
-
-            try:
-                _spawn_background_task(_fire_webhooks(payload, final_verdict), name=f"webhook-fire-{scan_id}")
-            except Exception as task_err:
-                logger.warning("Unable to spawn webhook task for scan %s: %s", scan_id, task_err)
-
-            try:
-                await AnalyticsService.record_scan(
-                    scan_id=scan_id,
-                    sender=sender_meta,
-                    subject=subject_meta,
-                    final_score=final_score,
-                    verdict=final_verdict,
-                    category=updated.tier2.threat_details.category if updated.tier2 and updated.tier2.threat_details else "Unknown",
-                    tier1=float(existing.tier1.score) if existing.tier1 and existing.tier1.score is not None else 0.0,
-                    tier2=float(existing.tier2.score) if existing.tier2 and existing.tier2.score is not None else 0.0,
-                    tier3=float(tier3_result.score) if tier3_result and tier3_result.score is not None else 0.0,
-                )
-            except (TypeError, ValueError, RuntimeError, OSError) as e:
-                logger.error("Analytics recording error for scan %s: %s", scan_id, e)
+        await _dispatch_completion_side_effects(
+            scan_id=scan_id,
+            updated=updated,
+            existing=existing,
+            tier3_result=tier3_result,
+            fusion_res=fusion_res,
+            sender_meta=sender_meta,
+            subject_meta=subject_meta,
+        )
     except Exception as unhandled_err:
         logger.error(
             "Unexpected error during scan %s background finalization: %s",
@@ -2297,10 +2360,31 @@ async def gateway_readiness(response: Response) -> dict:
     current_env = resolve_runtime_env(CONFIG.env)
     is_prod = current_env == "production"
 
+    # Active model & AI provider readiness check (never report hardcoded "ready")
+    ml_status = "not_loaded"
+    try:
+        try:
+            from tier_2.ml_model import get_ml_model
+        except ImportError:
+            from Backend.tier_2.ml_model import get_ml_model
+        ml_inst = await get_ml_model()
+        ml_status = "ready" if (ml_inst and ml_inst.is_loaded()) else "not_loaded"
+    except Exception:
+        ml_status = "degraded"
+
+    ai_provider_status = "byok_or_unconfigured"
+    try:
+        from tier_3.main import get_t3_router
+        if get_t3_router().has_available_provider():
+            ai_provider_status = "ready"
+    except Exception:
+        ai_provider_status = "unavailable"
+
     dependencies = {
         "repository": "ready",
         "weights": "ready",
-        "models": "ready",
+        "models": ml_status,
+        "ai_providers": ai_provider_status,
         "shadow_cascade": "ready" if ShadowCascadeManager else "disabled",
     }
     is_ready = True

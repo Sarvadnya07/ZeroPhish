@@ -90,8 +90,6 @@ class OpenAICompatibleProvider(AIProvider):
         timeout_sec: float = 2.5,
         **kwargs: Any,
     ) -> ProviderRawResponse:
-        start_t = time.perf_counter()
-
         if not self.is_available():
             return ProviderRawResponse(
                 provider_id=self._provider_id,
@@ -112,91 +110,23 @@ class OpenAICompatibleProvider(AIProvider):
             "max_tokens": 500,
             "response_format": {"type": "json_object"},
         }
-
-        endpoint = f"{self._base_url}/chat/completions"
         headers = {
             "Authorization": f"Bearer {self._get_api_key()}",
             "Content-Type": "application/json",
         }
 
-        try:
-            async with httpx.AsyncClient(timeout=timeout_sec) as client:
-                response = await client.post(endpoint, json=payload, headers=headers)
-                latency_ms = (time.perf_counter() - start_t) * 1000.0
+        def _extract_openai(data: Dict[str, Any]) -> tuple[str, Optional[str]]:
+            choices = data.get("choices", [])
+            if not choices:
+                return "", "Missing choices in response payload."
+            return choices[0].get("message", {}).get("content", ""), None
 
-                if response.status_code == 429:
-                    return ProviderRawResponse(
-                        provider_id=self._provider_id,
-                        model=self._model_name,
-                        status=ProviderExecutionStatus.RATE_LIMITED,
-                        latency_ms=latency_ms,
-                        http_status_code=429,
-                        error_message="OpenAI rate limit / quota exceeded (HTTP 429)",
-                    )
-                elif response.status_code in (401, 403):
-                    return ProviderRawResponse(
-                        provider_id=self._provider_id,
-                        model=self._model_name,
-                        status=ProviderExecutionStatus.AUTH_ERROR,
-                        latency_ms=latency_ms,
-                        http_status_code=response.status_code,
-                        error_message=f"Authentication failed (HTTP {response.status_code})",
-                    )
-                elif response.status_code != 200:
-                    return ProviderRawResponse(
-                        provider_id=self._provider_id,
-                        model=self._model_name,
-                        status=ProviderExecutionStatus.PROVIDER_ERROR,
-                        latency_ms=latency_ms,
-                        http_status_code=response.status_code,
-                        error_message=f"HTTP {response.status_code}: {response.text[:200]}",
-                    )
-
-                data = response.json()
-                choices = data.get("choices", [])
-                if not choices:
-                    return ProviderRawResponse(
-                        provider_id=self._provider_id,
-                        model=self._model_name,
-                        status=ProviderExecutionStatus.INVALID_PAYLOAD,
-                        latency_ms=latency_ms,
-                        error_message="Missing choices in response payload.",
-                    )
-
-                content = choices[0].get("message", {}).get("content", "")
-                if not content or not content.strip():
-                    return ProviderRawResponse(
-                        provider_id=self._provider_id,
-                        model=self._model_name,
-                        status=ProviderExecutionStatus.INVALID_PAYLOAD,
-                        latency_ms=latency_ms,
-                        error_message="Empty message content in response.",
-                    )
-
-                return ProviderRawResponse(
-                    provider_id=self._provider_id,
-                    model=self._model_name,
-                    status=ProviderExecutionStatus.SUCCESS,
-                    raw_text=content,
-                    latency_ms=latency_ms,
-                    http_status_code=200,
-                )
-
-        except httpx.TimeoutException:
-            latency_ms = (time.perf_counter() - start_t) * 1000.0
-            return ProviderRawResponse(
-                provider_id=self._provider_id,
-                model=self._model_name,
-                status=ProviderExecutionStatus.TIMEOUT,
-                latency_ms=latency_ms,
-                error_message=f"Request timed out after {timeout_sec}s",
-            )
-        except Exception as e:
-            latency_ms = (time.perf_counter() - start_t) * 1000.0
-            return ProviderRawResponse(
-                provider_id=self._provider_id,
-                model=self._model_name,
-                status=ProviderExecutionStatus.PROVIDER_ERROR,
-                latency_ms=latency_ms,
-                error_message=f"Transport error: {e}",
-            )
+        return await self._post_json_completion(
+            provider_id=self._provider_id,
+            model_name=self._model_name,
+            endpoint=f"{self._base_url}/chat/completions",
+            payload=payload,
+            headers=headers,
+            timeout_sec=timeout_sec,
+            extract_content=_extract_openai,
+        )

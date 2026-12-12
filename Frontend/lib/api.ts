@@ -4,6 +4,38 @@ import type { GatewayScanResponse } from "./live-tier1";
 const BASE = process.env.NEXT_PUBLIC_GATEWAY_URL ?? "http://localhost:8001";
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+/**
+ * Error thrown for any non-2xx or unparseable backend response. `message` stays
+ * human-readable (existing callers display it), while `status` lets callers
+ * distinguish auth failures (401/403) from validation (4xx) and server errors.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+  get isAuthError(): boolean {
+    return this.status === 401 || this.status === 403;
+  }
+}
+
+function extractErrorMessage(body: unknown, status: number): string {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (typeof detail === "string" && detail) return detail;
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const msg = (detail as { message?: unknown }).message;
+    if (typeof msg === "string" && msg) return msg;
+  }
+  // FastAPI/Pydantic 422 responses use a list of { msg } objects.
+  if (Array.isArray(detail)) {
+    const first = detail.find((d) => typeof (d as { msg?: unknown })?.msg === "string") as { msg: string } | undefined;
+    if (first) return first.msg;
+  }
+  return `HTTP ${status}`;
+}
+
 interface ApiRequestInit extends RequestInit {
   timeoutMs?: number;
 }
@@ -44,10 +76,14 @@ async function request<T>(
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(typeof err.detail === "string" ? err.detail : `HTTP ${res.status}`);
+    throw new ApiError(res.status, extractErrorMessage(err, res.status));
   }
   if (res.status === 204) return undefined as T;
-  return res.json();
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new ApiError(res.status, "The server returned an unreadable response");
+  }
 }
 
 
@@ -159,5 +195,23 @@ export const api = {
         token,
       );
     },
+  },
+
+  // ── AI Providers (BYOK) ────────────────────────────────────────────────────
+  ai: {
+    catalog: (token: string) => request<{ providers: any[] }>("/api/v1/ai/providers/catalog", {}, token),
+    listCredentials: (token: string) => request<any[]>("/api/v1/ai/credentials", {}, token),
+    createCredential: (data: any, token: string) =>
+      request<any>("/api/v1/ai/credentials", { method: "POST", body: JSON.stringify(data) }, token),
+    updateCredential: (id: string, data: any, token: string) =>
+      request<any>(`/api/v1/ai/credentials/${id}`, { method: "PATCH", body: JSON.stringify(data) }, token),
+    deleteCredential: (id: string, token: string) =>
+      request<void>(`/api/v1/ai/credentials/${id}`, { method: "DELETE" }, token),
+    testConnection: (data: any, token: string) =>
+      request<any>("/api/v1/ai/credentials/test", { method: "POST", body: JSON.stringify(data), timeoutMs: 20_000 }, token),
+    getPreferences: (token: string) => request<any>("/api/v1/ai/preferences", {}, token),
+    updatePreferences: (data: any, token: string) =>
+      request<any>("/api/v1/ai/preferences", { method: "PUT", body: JSON.stringify(data) }, token),
+    usage: (token: string) => request<any>("/api/v1/ai/usage", {}, token),
   },
 };
