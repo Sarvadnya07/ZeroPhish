@@ -53,8 +53,8 @@
           <svg viewBox="0 0 200 120" class="gauge-svg">
             <defs>
               <linearGradient id="cyanGlow" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stop-color="#0ea5e9" />
-                <stop offset="100%" stop-color="#00f0ff" />
+                <stop offset="0%" stop-color="#3B82F6" />
+                <stop offset="100%" stop-color="#22D3EE" />
               </linearGradient>
             </defs>
             <!-- Background Rings -->
@@ -67,8 +67,8 @@
           </svg>
           
           <div class="gauge-content">
-            <div id="threat-score" class="score-value">0</div>
-            <div class="score-label">THREAT LEVEL</div>
+            <div id="threat-score" class="score-value">—</div>
+            <div class="score-label">THREAT SCORE</div>
           </div>
         </div>
 
@@ -76,16 +76,16 @@
         <div id="status-pill" class="status-pill pending">
           <span class="pill-title">STATUS</span>
           <div class="pill-body">
-            <span class="pill-text">Status: <strong id="verdict-text">NOT SCANNED</strong> (Score <span id="verdict-range">PENDING</span>)</span>
+            <span class="pill-text"><strong id="verdict-text">NOT SCANNED</strong> · <span id="verdict-range">READY</span></span>
             <span id="verdict-icon" class="status-icon">·</span>
           </div>
         </div>
 
         <!-- Detail Explanation -->
         <div class="analysis-summary">
-          <p id="summary-line-1">Analysis T2 & T3 Pending.</p>
-          <p id="summary-line-2">Scanner: Local & Tier 2 Active.</p>
-          <p id="summary-line-3">Gemini AI (Tier 3) Standby. Ready to protect...</p>
+          <p id="summary-line-1">Ready for Scan.</p>
+          <p id="summary-line-2">No analysis has been run for this page.</p>
+          <p id="summary-line-3">Server Tier 1 &amp; Tier 2 active on scan; AI explanation optional.</p>
         </div>
       </section>
 
@@ -100,11 +100,11 @@
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
             </div>
             <div class="tier-label">T1</div>
-            <div class="tier-desc">LOCAL</div>
+            <div class="tier-desc">HEURISTICS</div>
             <div class="progress-bar-bg">
               <div id="t1-progress" class="progress-bar-fill green" style="width: 0%"></div>
             </div>
-            <div id="t1-status-text" class="status-subtext">Waiting...</div>
+            <div id="t1-status-text" class="status-subtext">Ready</div>
           </div>
 
           <!-- Tier 2 -->
@@ -113,7 +113,7 @@
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
             </div>
             <div class="tier-label">T2</div>
-            <div class="tier-desc">ML & METADATA</div>
+            <div class="tier-desc">DOMAIN &amp; ML</div>
             <div class="progress-bar-bg">
               <div id="t2-progress" class="progress-bar-fill blue" style="width: 0%"></div>
             </div>
@@ -126,11 +126,11 @@
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .52 5.886 4.002 4.002 0 0 0 5.137 5.49 4 4 0 0 0 5.732-2.324 4 4 0 0 0 2.131-7.143 4 4 0 0 0-2.001-6.843A3 3 0 0 0 12 5Z"/></svg>
             </div>
             <div class="tier-label">T3</div>
-            <div class="tier-desc">SEMANTIC AI</div>
+            <div class="tier-desc">AI EXPLAIN (OPT)</div>
             <div class="progress-bar-bg">
               <div id="t3-progress" class="progress-bar-fill cyan" style="width: 0%"></div>
             </div>
-            <div id="t3-status-text" class="status-subtext">Awaiting Input</div>
+            <div id="t3-status-text" class="status-subtext">Optional</div>
           </div>
         </div>
       </section>

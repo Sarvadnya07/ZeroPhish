@@ -15,16 +15,16 @@ export default function DashboardError({
   }, [error]);
 
   return (
-    <div role="alert" className="mx-auto max-w-lg space-y-4 p-8 text-center text-white">
+    <div role="alert" className="mx-auto max-w-lg space-y-4 p-8 text-center text-zp-textPrimary">
       <h2 className="text-lg font-semibold">This page failed to load</h2>
-      <p className="text-sm text-zinc-400">
+      <p className="text-sm text-zp-textSecondary">
         Something went wrong while rendering this view. The rest of the dashboard is unaffected.
       </p>
-      {error.digest && <p className="font-mono text-xs text-zinc-500">Reference: {error.digest}</p>}
+      {error.digest && <p className="font-mono text-xs text-zp-textSecondary">Reference: {error.digest}</p>}
       <button
         type="button"
         onClick={reset}
-        className="rounded-md bg-cyan-500 px-4 py-2 text-sm font-medium text-black hover:bg-cyan-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+        className="rounded-lg bg-zp-cyan px-4 py-2 text-sm font-semibold text-zp-bg hover:bg-zp-cyan/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zp-cyan"
       >
         Retry
       </button>

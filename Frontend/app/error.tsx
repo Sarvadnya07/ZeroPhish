@@ -17,17 +17,17 @@ export default function RootError({
   }, [error]);
 
   return (
-    <div role="alert" className="flex min-h-screen items-center justify-center bg-[#050505] p-6 text-white">
+    <div role="alert" className="flex min-h-screen items-center justify-center bg-zp-bg p-6 text-zp-textPrimary">
       <div className="max-w-md space-y-4 text-center">
         <h1 className="text-xl font-semibold">Something went wrong</h1>
-        <p className="text-sm text-zinc-400">
+        <p className="text-sm text-zp-textSecondary">
           An unexpected error occurred. Your data has not been changed. You can try again.
         </p>
-        {error.digest && <p className="font-mono text-xs text-zinc-500">Reference: {error.digest}</p>}
+        {error.digest && <p className="font-mono text-xs text-zp-textSecondary">Reference: {error.digest}</p>}
         <button
           type="button"
           onClick={reset}
-          className="rounded-md bg-cyan-500 px-4 py-2 text-sm font-medium text-black hover:bg-cyan-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+          className="rounded-lg bg-zp-cyan px-4 py-2 text-sm font-semibold text-zp-bg hover:bg-zp-cyan/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zp-cyan"
         >
           Try again
         </button>

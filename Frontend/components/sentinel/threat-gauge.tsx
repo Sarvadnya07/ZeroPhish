@@ -1,55 +1,80 @@
 "use client"
 
 import { motion } from "framer-motion"
-import { Shield, ShieldAlert, ShieldCheck } from "lucide-react"
+import { HelpCircle, Shield, ShieldAlert, ShieldCheck, AlertTriangle } from "lucide-react"
 import type { ScanPhase, ThreatLevel } from "@/lib/sentinel-data"
 
-function getColor(level: ThreatLevel) {
-  switch (level) {
-    case "safe":
-      return "#00F0FF"
-    case "warning":
-      return "#FF9900"
-    case "threat":
-      return "#FF003C"
+function getStateMeta(level: ThreatLevel, phase: ScanPhase) {
+  if (phase === "idle" || level === "idle") {
+    return {
+      color: "#94A3B8",
+      label: "NOT SCANNED",
+      subtext: "Ready — awaiting email or page scan",
+      Icon: Shield,
+    }
   }
-}
-
-function getLabel(level: ThreatLevel) {
   switch (level) {
     case "safe":
-      return "SECURE"
+      return {
+        color: "#34D399",
+        label: "SAFE",
+        subtext: "Low risk based on completed signals",
+        Icon: ShieldCheck,
+      }
     case "warning":
-      return "SUSPICIOUS"
+      return {
+        color: "#FBBF24",
+        label: "SUSPICIOUS",
+        subtext: "Anomalous indicators detected",
+        Icon: AlertTriangle,
+      }
     case "threat":
-      return "THREAT DETECTED"
+      return {
+        color: "#F87171",
+        label: "CRITICAL",
+        subtext: "High-risk phishing signals detected",
+        Icon: ShieldAlert,
+      }
+    case "unknown":
+    default:
+      return {
+        color: "#94A3B8",
+        label: "UNKNOWN",
+        subtext: "Assessment could not be reliably resolved",
+        Icon: HelpCircle,
+      }
   }
 }
 
 interface ThreatGaugeProps {
-  score: number
+  score: number | null
   level: ThreatLevel
   phase: ScanPhase
 }
 
 export function ThreatGauge({ score, level, phase }: ThreatGaugeProps) {
-  const color = getColor(level)
+  const isIdle = phase === "idle" || level === "idle"
   const isScanning = phase === "scanning"
+  const meta = getStateMeta(level, phase)
+  const displayColor = isScanning ? "#22D3EE" : meta.color
   const circumference = 2 * Math.PI * 58
-  const offset = circumference - (score / 100) * circumference
+  const numericScore = score !== null && Number.isFinite(score) ? Math.max(0, Math.min(100, score)) : null
+  const offset =
+    isIdle || numericScore === null
+      ? circumference
+      : circumference - (numericScore / 100) * circumference
 
-  const ShieldIcon =
-    level === "threat" ? ShieldAlert : level === "safe" ? ShieldCheck : Shield
+  const ShieldIcon = meta.Icon
 
   return (
-    <div className="flex flex-col items-center gap-4 py-6">
+    <div className="flex flex-col items-center gap-4 py-6 px-4">
       <div className="relative flex items-center justify-center">
-        {/* Pulsing ring behind the gauge */}
+        {/* Pulsing ring behind the gauge for critical completed scans */}
         {phase === "complete" && level === "threat" && (
           <div
             className="absolute inset-0 rounded-full animate-pulse-ring"
             style={{
-              border: `2px solid ${color}`,
+              border: `2px solid ${displayColor}`,
               opacity: 0.3,
             }}
           />
@@ -61,7 +86,7 @@ export function ThreatGauge({ score, level, phase }: ThreatGaugeProps) {
           viewBox="0 0 128 128"
           className="drop-shadow-lg"
           style={{
-            filter: `drop-shadow(0 0 12px ${color}40)`,
+            filter: isIdle ? "none" : `drop-shadow(0 0 10px ${displayColor}33)`,
           }}
         >
           {/* Background track */}
@@ -70,7 +95,7 @@ export function ThreatGauge({ score, level, phase }: ThreatGaugeProps) {
             cy="64"
             r="58"
             fill="none"
-            stroke="hsl(0 0% 12%)"
+            stroke="#1E293B"
             strokeWidth="6"
           />
 
@@ -80,7 +105,7 @@ export function ThreatGauge({ score, level, phase }: ThreatGaugeProps) {
             cy="64"
             r="58"
             fill="none"
-            stroke={color}
+            stroke={displayColor}
             strokeWidth="6"
             strokeLinecap="round"
             strokeDasharray={circumference}
@@ -89,15 +114,12 @@ export function ThreatGauge({ score, level, phase }: ThreatGaugeProps) {
               strokeDashoffset: isScanning ? circumference * 0.6 : offset,
             }}
             transition={{
-              duration: isScanning ? 1.5 : 1.2,
+              duration: isScanning ? 1.5 : 1.0,
               ease: "easeInOut",
               repeat: isScanning ? Number.POSITIVE_INFINITY : 0,
               repeatType: "reverse",
             }}
             transform="rotate(-90 64 64)"
-            style={{
-              filter: `drop-shadow(0 0 6px ${color})`,
-            }}
           />
         </svg>
 
@@ -106,61 +128,57 @@ export function ThreatGauge({ score, level, phase }: ThreatGaugeProps) {
           <motion.div
             animate={
               isScanning
-                ? { rotate: 360, scale: [1, 1.1, 1] }
-                : { rotate: 0 }
+                ? { rotate: 360, scale: [1, 1.08, 1] }
+                : { rotate: 0, scale: 1 }
             }
             transition={
               isScanning
-                ? { rotate: { duration: 3, repeat: Number.POSITIVE_INFINITY, ease: "linear" }, scale: { duration: 1.5, repeat: Number.POSITIVE_INFINITY } }
-                : { duration: 0.4 }
+                ? {
+                    rotate: { duration: 3, repeat: Number.POSITIVE_INFINITY, ease: "linear" },
+                    scale: { duration: 1.5, repeat: Number.POSITIVE_INFINITY },
+                  }
+                : { duration: 0.3 }
             }
           >
-            <ShieldIcon
-              className="h-8 w-8"
-              style={{ color }}
-            />
+            <ShieldIcon className="h-7 w-7" style={{ color: displayColor }} />
           </motion.div>
 
-          {!isScanning && (
-            <motion.span
-              className="mt-1 font-mono text-3xl font-bold"
-              style={{ color }}
-              initial={{ opacity: 0, scale: 0.5 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: 0.4, type: "spring", stiffness: 200 }}
-            >
-              {score}
-            </motion.span>
-          )}
+          <motion.span
+            className="mt-1 font-mono text-3xl font-bold"
+            style={{ color: displayColor }}
+            initial={{ opacity: 0, scale: 0.8 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.3 }}
+          >
+            {isIdle || numericScore === null ? "—" : numericScore}
+          </motion.span>
 
           {isScanning && (
-            <span className="mt-1 font-mono text-xs text-[hsl(0,0%,55%)]">
-              SCANNING
+            <span className="mt-0.5 font-mono text-[10px] tracking-wider text-zp-cyan">
+              {numericScore !== null ? "PRELIMINARY" : "SCANNING"}
             </span>
           )}
         </div>
       </div>
 
-      {/* Threat label */}
-      {!isScanning && (
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.6 }}
-          className="flex items-center gap-2"
-        >
+      {/* Threat label & explanation */}
+      <div className="flex flex-col items-center gap-1.5 text-center">
+        <div className="flex items-center gap-2 rounded-full border border-zp-outlineVariant bg-zp-container px-3 py-1">
           <span
-            className="h-2.5 w-2.5 rounded-full"
-            style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }}
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: displayColor }}
           />
           <span
             className="font-mono text-xs font-semibold tracking-widest"
-            style={{ color }}
+            style={{ color: displayColor }}
           >
-            {getLabel(level)}
+            {isScanning ? "SCANNING" : meta.label}
           </span>
-        </motion.div>
-      )}
+        </div>
+        <p className="text-xs text-zp-textSecondary">
+          {isScanning ? "Running layered analysis..." : meta.subtext}
+        </p>
+      </div>
     </div>
   )
 }

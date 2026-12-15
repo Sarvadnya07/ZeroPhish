@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
+import { redactSecrets } from "@/lib/diagnostics";
 import {
   KeyRound, CheckCircle2, AlertTriangle, ShieldAlert, Trash2,
   RefreshCw, Sparkles, Lock, Eye, EyeOff, Plus, Info,
@@ -157,12 +158,12 @@ const FALLBACK_CATALOG: ProviderCatalogItem[] = [
 ];
 
 const FIELD_CLASS =
-  "w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-cyan-500";
+  "w-full rounded-lg bg-[#172235] border border-[#334155] px-3 py-2 text-sm text-[#F8FAFC] placeholder-[#94A3B8] focus:outline-none focus:border-[#22D3EE]";
 
 const FIELD_STYLE: React.CSSProperties = {
   colorScheme: "dark",
-  backgroundColor: "#27272a",
-  color: "#ffffff",
+  backgroundColor: "#172235",
+  color: "#F8FAFC",
 };
 
 function formatApiError(e: any, fallback: string): string {
@@ -170,7 +171,7 @@ function formatApiError(e: any, fallback: string): string {
   if (e?.status === 404 || msg === "Not Found") {
     return "BYOK API endpoint returned 404 (Not Found). Restart the ZeroPhish Backend server on port 8001 so the /api/v1/ai routes are active.";
   }
-  return msg;
+  return redactSecrets(msg);
 }
 
 export default function AIProvidersSettingsPage() {
@@ -242,7 +243,7 @@ export default function AIProvidersSettingsPage() {
         },
         token,
       );
-      setTestResult({ ok: res.ok, status: res.status, message: res.message });
+      setTestResult({ ok: res.ok, status: res.status, message: redactSecrets(res.message || "") });
       if (Array.isArray(res.models) && res.models.length > 0) {
         const ids = res.models.map((m: any) => m.id);
         setDiscoveredModels(ids);
@@ -289,7 +290,7 @@ export default function AIProvidersSettingsPage() {
     setError(null);
     try {
       const res = await api.ai.testConnection({ credential_id: id }, token);
-      setNotice(res.message);
+      setNotice(redactSecrets(res.message || ""));
       await loadAll();
     } catch (e: any) {
       setError(formatApiError(e, "Verification failed."));
@@ -323,20 +324,20 @@ export default function AIProvidersSettingsPage() {
   function statusBadge(status: string) {
     if (status === "verified") {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono bg-[#34D399]/15 text-[#34D399] border border-[#34D399]/30">
           <CheckCircle2 className="w-3 h-3" /> Verified
         </span>
       );
     }
     if (status === "authentication_failed" || status === "quota_exceeded") {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-red-500/15 text-red-400 border border-red-500/20">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono bg-[#F87171]/15 text-[#F87171] border border-[#F87171]/30">
           <ShieldAlert className="w-3 h-3" /> {status.replace("_", " ")}
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-amber-500/15 text-amber-400 border border-amber-500/20">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono bg-[#FBBF24]/15 text-[#FBBF24] border border-[#FBBF24]/30">
         <AlertTriangle className="w-3 h-3" /> {status.replace("_", " ")}
       </span>
     );
@@ -345,93 +346,93 @@ export default function AIProvidersSettingsPage() {
   if (loading) {
     return (
       <div className="p-8 flex items-center justify-center">
-        <div className="w-7 h-7 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin" />
+        <div className="w-7 h-7 border-2 border-zp-cyan border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6 text-zinc-100">
+    <div className="p-6 max-w-6xl mx-auto space-y-6 text-zp-textPrimary">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2 text-white">
-            <KeyRound className="w-6 h-6 text-cyan-400" /> AI Provider Settings (BYOK)
+          <h1 className="text-2xl font-bold flex items-center gap-2 text-zp-textPrimary">
+            <KeyRound className="w-6 h-6 text-zp-cyan" /> AI Provider Settings (BYOK)
           </h1>
-          <p className="text-sm text-zinc-400 mt-1">
-            Configure encrypted Bring-Your-Own-Key credentials for semantic phishing analysis.
+          <p className="text-sm text-zp-textSecondary mt-1">
+            Configure encrypted Bring-Your-Own-Key credentials for optional semantic explanation.
             Deterministic Tier 1 &amp; Tier 2 detection always operates even without an external LLM key.
           </p>
         </div>
         <button
           type="button"
           onClick={loadAll}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-zp-container hover:bg-zp-elevated border border-zp-outline text-zp-textPrimary"
         >
           <RefreshCw className="w-3.5 h-3.5" /> Refresh
         </button>
       </div>
 
       {/* Important API Key vs Consumer Subscription & Privacy Notice */}
-      <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-4 text-sm text-amber-200 space-y-1.5">
-        <div className="font-semibold flex items-center gap-2 text-amber-300">
+      <div className="rounded-xl border border-[#FBBF24]/30 bg-[#FBBF24]/10 p-4 text-sm text-[#F8FAFC] space-y-1.5">
+        <div className="font-semibold flex items-center gap-2 text-[#FBBF24]">
           <Info className="w-4 h-4" /> API Platform Key &amp; Data Privacy Notice
         </div>
-        <p className="text-xs text-amber-100/90">
+        <p className="text-xs text-zp-textPrimary/90">
           Consumer subscriptions (ChatGPT Plus/Pro, Claude Pro, Gemini Advanced) are <strong>not</strong> API keys.
           Enter an API key from your provider&apos;s developer platform. Keys are encrypted server-side with AES-256-GCM
           and are never stored in browser local storage or the Chrome extension.
         </p>
         {prefs?.privacy_notice && (
-          <p className="text-xs text-amber-100/80">{prefs.privacy_notice}</p>
+          <p className="text-xs text-zp-textSecondary">{prefs.privacy_notice}</p>
         )}
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-sm text-red-300 flex items-center gap-2">
+        <div className="rounded-xl border border-[#F87171]/30 bg-[#F87171]/10 p-3.5 text-sm text-[#F87171] flex items-center gap-2">
           <ShieldAlert className="w-4 h-4 flex-shrink-0" />
           <span>{error}</span>
         </div>
       )}
       {notice && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-sm text-emerald-300">{notice}</div>
+        <div className="rounded-xl border border-[#34D399]/30 bg-[#34D399]/10 p-3.5 text-sm text-[#34D399]">{notice}</div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Configured Providers */}
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-5 space-y-4">
-          <h2 className="text-lg font-semibold text-white">Configured Providers</h2>
+        <div className="rounded-xl border border-zp-outlineVariant bg-zp-surface p-5 space-y-4">
+          <h2 className="text-lg font-semibold text-zp-textPrimary">Configured Providers</h2>
           {credentials.length === 0 ? (
-            <p className="text-sm text-zinc-500">No BYOK credentials configured yet.</p>
+            <p className="text-sm text-zp-textSecondary">No BYOK credentials configured yet.</p>
           ) : (
             <div className="space-y-3">
               {credentials.map((cred) => (
-                <div key={cred.id} className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4 space-y-2">
+                <div key={cred.id} className="rounded-xl border border-zp-outlineVariant bg-zp-container/70 p-4 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <div className="font-medium text-sm text-white">
-                        {cred.label} <span className="text-xs text-zinc-400">({cred.provider})</span>
+                      <div className="font-medium text-sm text-zp-textPrimary">
+                        {cred.label} <span className="text-xs text-zp-textSecondary">({cred.provider})</span>
                       </div>
-                      <div className="text-xs text-zinc-400 font-mono">{cred.masked_key} · {cred.selected_model || "default model"}</div>
+                      <div className="text-xs text-zp-textSecondary font-mono">{cred.masked_key} · {cred.selected_model || "default model"}</div>
                     </div>
                     {statusBadge(cred.status)}
                   </div>
                   {cred.last_error_message && (
-                    <p className="text-xs text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg p-2">
-                      {cred.last_error_message}
+                    <p className="text-xs text-[#F87171] bg-[#F87171]/10 border border-[#F87171]/25 rounded-lg p-2">
+                      {redactSecrets(cred.last_error_message)}
                     </p>
                   )}
                   <div className="flex items-center gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => handleVerifyExisting(cred.id)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-zp-elevated hover:bg-zp-outline/50 border border-zp-outline text-zp-textPrimary"
                     >
                       <RefreshCw className="w-3 h-3" /> Test
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteCredential(cred.id)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-red-500/15 hover:bg-red-500/25 border border-red-500/20 text-red-300"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-[#F87171]/15 hover:bg-[#F87171]/25 border border-[#F87171]/30 text-[#F87171]"
                     >
                       <Trash2 className="w-3 h-3" /> Revoke
                     </button>
@@ -443,13 +444,13 @@ export default function AIProvidersSettingsPage() {
         </div>
 
         {/* Add Provider Form */}
-        <form onSubmit={handleSaveCredential} className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-5 space-y-4">
-          <h2 className="text-lg font-semibold flex items-center gap-2 text-white">
-            <Plus className="w-4 h-4 text-cyan-400" /> Add Provider Credential
+        <form onSubmit={handleSaveCredential} className="rounded-xl border border-zp-outlineVariant bg-zp-surface p-5 space-y-4">
+          <h2 className="text-lg font-semibold flex items-center gap-2 text-zp-textPrimary">
+            <Plus className="w-4 h-4 text-zp-cyan" /> Add Provider Credential
           </h2>
 
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1.5">Provider</label>
+            <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Provider</label>
             <select
               value={provider}
               onChange={(e) => {
@@ -464,19 +465,19 @@ export default function AIProvidersSettingsPage() {
               className={FIELD_CLASS}
             >
               {catalog.map((p) => (
-                <option key={p.id} value={p.id} style={{ backgroundColor: "#18181b", color: "#ffffff" }}>
+                <option key={p.id} value={p.id} style={{ backgroundColor: "#111827", color: "#F8FAFC" }}>
                   {p.display_name}
                 </option>
               ))}
             </select>
             {activeCatalogEntry && (
-              <p className="text-[11px] text-zinc-400 mt-1.5">{activeCatalogEntry.api_platform_note}</p>
+              <p className="text-[11px] text-zp-textSecondary mt-1.5">{activeCatalogEntry.api_platform_note}</p>
             )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5">Label</label>
+              <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Label</label>
               <input
                 type="text"
                 value={label}
@@ -488,7 +489,7 @@ export default function AIProvidersSettingsPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5">API Key</label>
+              <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">API Key</label>
               <div className="relative">
                 <input
                   type={showApiKey ? "text" : "password"}
@@ -503,7 +504,7 @@ export default function AIProvidersSettingsPage() {
                   type="button"
                   onClick={() => setShowApiKey((v) => !v)}
                   aria-label={showApiKey ? "Hide API key" : "Show API key"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zp-textSecondary hover:text-zp-textPrimary"
                 >
                   {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -513,7 +514,7 @@ export default function AIProvidersSettingsPage() {
 
           {activeCatalogEntry?.requires_custom_base_url && (
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5">Base URL (HTTPS public endpoint)</label>
+              <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Base URL (HTTPS public endpoint)</label>
               <input
                 type="url"
                 value={baseUrl}
@@ -527,7 +528,7 @@ export default function AIProvidersSettingsPage() {
           )}
 
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1.5">Model</label>
+            <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Model</label>
             <div className="flex flex-col sm:flex-row gap-2">
               <select
                 value={modelOptions.includes(selectedModel) ? selectedModel : ""}
@@ -535,11 +536,11 @@ export default function AIProvidersSettingsPage() {
                 style={FIELD_STYLE}
                 className={`${FIELD_CLASS} flex-1`}
               >
-                <option value="" style={{ backgroundColor: "#18181b", color: "#a1a1aa" }}>
+                <option value="" style={{ backgroundColor: "#111827", color: "#94A3B8" }}>
                   Select model (or test to discover)
                 </option>
                 {modelOptions.map((m) => (
-                  <option key={m} value={m} style={{ backgroundColor: "#18181b", color: "#ffffff" }}>
+                  <option key={m} value={m} style={{ backgroundColor: "#111827", color: "#F8FAFC" }}>
                     {m}
                   </option>
                 ))}
@@ -558,8 +559,8 @@ export default function AIProvidersSettingsPage() {
           {testResult && (
             <div className={`rounded-lg p-2.5 text-xs border ${
               testResult.ok
-                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                : "bg-red-500/10 border-red-500/30 text-red-300"
+                ? "bg-[#34D399]/10 border-[#34D399]/30 text-[#34D399]"
+                : "bg-[#F87171]/10 border-[#F87171]/30 text-[#F87171]"
             }`}>
               {testResult.message}
             </div>
@@ -570,14 +571,14 @@ export default function AIProvidersSettingsPage() {
               type="button"
               disabled={testing}
               onClick={handleTestNewConnection}
-              className="px-3.5 py-2 rounded-lg text-xs font-medium bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 disabled:opacity-50"
+              className="px-3.5 py-2 rounded-lg text-xs font-medium bg-zp-container hover:bg-zp-elevated border border-zp-outline text-zp-textPrimary disabled:opacity-50"
             >
               {testing ? "Testing..." : "Test Connection & Fetch Models"}
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 rounded-lg text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-zinc-950 disabled:opacity-50"
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-zp-cyan hover:bg-zp-cyan/90 text-zp-bg disabled:opacity-50"
             >
               {saving ? "Encrypting & Saving..." : "Save Provider"}
             </button>
@@ -587,64 +588,64 @@ export default function AIProvidersSettingsPage() {
 
       {/* Semantic Analysis Preferences */}
       {prefs && (
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-5 space-y-4">
-          <h2 className="text-lg font-semibold flex items-center gap-2 text-white">
-            <Sparkles className="w-4 h-4 text-cyan-400" /> Semantic Analysis &amp; Privacy Controls
+        <div className="rounded-xl border border-zp-outlineVariant bg-zp-surface p-5 space-y-4">
+          <h2 className="text-lg font-semibold flex items-center gap-2 text-zp-textPrimary">
+            <Sparkles className="w-4 h-4 text-zp-cyan" /> Semantic Analysis &amp; Privacy Controls
           </h2>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <label className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5 cursor-pointer">
+            <label className="flex items-center justify-between rounded-xl border border-zp-outlineVariant bg-zp-container/70 p-3.5 cursor-pointer">
               <div>
-                <div className="text-sm font-medium flex items-center gap-1.5 text-white"><Lock className="w-3.5 h-3.5 text-cyan-400" /> Enable External AI Analysis</div>
-                <div className="text-xs text-zinc-400">Opt-in to send email text to your selected AI provider.</div>
+                <div className="text-sm font-medium flex items-center gap-1.5 text-zp-textPrimary"><Lock className="w-3.5 h-3.5 text-zp-cyan" /> Enable External AI Analysis</div>
+                <div className="text-xs text-zp-textSecondary">Opt-in to send email text to your selected AI provider.</div>
               </div>
               <input
                 type="checkbox"
                 checked={prefs.external_ai_enabled}
                 onChange={(e) => handleSavePreferences({ external_ai_enabled: e.target.checked })}
-                className="h-4 w-4 accent-cyan-500"
+                className="h-4 w-4 accent-[#22D3EE]"
               />
             </label>
 
-            <label className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5 cursor-pointer">
+            <label className="flex items-center justify-between rounded-xl border border-zp-outlineVariant bg-zp-container/70 p-3.5 cursor-pointer">
               <div>
-                <div className="text-sm font-medium flex items-center gap-1.5 text-white"><EyeOff className="w-3.5 h-3.5 text-cyan-400" /> Redact PII Before Sending</div>
-                <div className="text-xs text-zinc-400">Masks email addresses, phone numbers, and API tokens.</div>
+                <div className="text-sm font-medium flex items-center gap-1.5 text-zp-textPrimary"><EyeOff className="w-3.5 h-3.5 text-zp-cyan" /> Redact PII Before Sending</div>
+                <div className="text-xs text-zp-textSecondary">Masks email addresses, phone numbers, and API tokens.</div>
               </div>
               <input
                 type="checkbox"
                 checked={prefs.redact_pii}
                 onChange={(e) => handleSavePreferences({ redact_pii: e.target.checked })}
-                className="h-4 w-4 accent-cyan-500"
+                className="h-4 w-4 accent-[#22D3EE]"
               />
             </label>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5">Routing Mode</label>
+              <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Routing Mode</label>
               <select
                 value={prefs.mode}
                 onChange={(e) => handleSavePreferences({ mode: e.target.value as "manual" | "automatic" })}
                 style={FIELD_STYLE}
                 className={FIELD_CLASS}
               >
-                <option value="manual" style={{ backgroundColor: "#18181b", color: "#ffffff" }}>Manual (Recommended)</option>
-                <option value="automatic" style={{ backgroundColor: "#18181b", color: "#ffffff" }}>Automatic Fallback (Opt-In)</option>
+                <option value="manual" style={{ backgroundColor: "#111827", color: "#F8FAFC" }}>Manual (Recommended)</option>
+                <option value="automatic" style={{ backgroundColor: "#111827", color: "#F8FAFC" }}>Automatic Fallback (Opt-In)</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5">Primary Saved Credential</label>
+              <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Primary Saved Credential</label>
               <select
                 value={prefs.primary_credential_id || ""}
                 onChange={(e) => handleSavePreferences({ primary_credential_id: e.target.value || "" })}
                 style={FIELD_STYLE}
                 className={FIELD_CLASS}
               >
-                <option value="" style={{ backgroundColor: "#18181b", color: "#a1a1aa" }}>None selected</option>
+                <option value="" style={{ backgroundColor: "#111827", color: "#94A3B8" }}>None selected</option>
                 {credentials.map((c) => (
-                  <option key={c.id} value={c.id} style={{ backgroundColor: "#18181b", color: "#ffffff" }}>
+                  <option key={c.id} value={c.id} style={{ backgroundColor: "#111827", color: "#F8FAFC" }}>
                     {c.label} ({c.provider})
                   </option>
                 ))}
@@ -652,7 +653,7 @@ export default function AIProvidersSettingsPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5">Primary Model Override</label>
+              <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Primary Model Override</label>
               <input
                 type="text"
                 value={prefs.primary_model || ""}
@@ -669,19 +670,19 @@ export default function AIProvidersSettingsPage() {
 
       {/* Usage Attribution */}
       {usage && (
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-5 space-y-3">
+        <div className="rounded-xl border border-zp-outlineVariant bg-zp-surface p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-white">Recent AI Attribution &amp; Usage</h2>
-            <div className="text-xs text-zinc-400">
+            <h2 className="text-lg font-semibold text-zp-textPrimary">Recent AI Attribution &amp; Usage</h2>
+            <div className="text-xs font-mono text-zp-textSecondary">
               {usage.total_requests} calls · {usage.total_tokens.toLocaleString()} total tokens
             </div>
           </div>
           {usage.recent_logs.length === 0 ? (
-            <p className="text-xs text-zinc-500">No BYOK semantic analysis calls recorded yet.</p>
+            <p className="text-xs text-zp-textSecondary">No BYOK semantic analysis calls recorded yet.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="text-zinc-400 border-b border-zinc-800">
+                <thead className="text-zp-textSecondary border-b border-zp-outlineVariant">
                   <tr>
                     <th className="py-2 pr-3">Provider</th>
                     <th className="py-2 pr-3">Model</th>
@@ -690,14 +691,14 @@ export default function AIProvidersSettingsPage() {
                     <th className="py-2 pr-3">Tokens</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-800/60">
+                <tbody className="divide-y divide-zp-outlineVariant">
                   {usage.recent_logs.slice(0, 10).map((log) => (
                     <tr key={log.id}>
-                      <td className="py-2 pr-3 font-medium text-white">{log.provider}</td>
-                      <td className="py-2 pr-3 font-mono text-zinc-300">{log.model}</td>
-                      <td className="py-2 pr-3">{log.outcome}</td>
-                      <td className="py-2 pr-3">{Math.round(log.latency_ms)} ms</td>
-                      <td className="py-2 pr-3">{log.total_tokens}</td>
+                      <td className="py-2 pr-3 font-medium text-zp-textPrimary">{log.provider}</td>
+                      <td className="py-2 pr-3 font-mono text-zp-textSecondary">{log.model}</td>
+                      <td className="py-2 pr-3 font-mono">{log.outcome}</td>
+                      <td className="py-2 pr-3 font-mono">{Math.round(log.latency_ms)} ms</td>
+                      <td className="py-2 pr-3 font-mono">{log.total_tokens}</td>
                     </tr>
                   ))}
                 </tbody>

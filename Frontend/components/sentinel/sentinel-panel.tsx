@@ -2,13 +2,14 @@
 
 import { useState, useEffect } from "react"
 import { motion } from "framer-motion"
-import { Shield, Radio } from "lucide-react"
+import { Shield } from "lucide-react"
 import { StatusTicker } from "./status-ticker"
 import { ThreatGauge } from "./threat-gauge"
 import { AnalysisPipeline } from "./analysis-pipeline"
 import { ForensicsPanel } from "./forensics-panel"
 import { TacticalActions } from "./tactical-actions"
 import { TechLogs } from "./tech-logs"
+import { ConnectionStatus } from "@/components/shared/status-primitives"
 import { LIVE_IDLE_STATE } from "@/lib/sentinel-data"
 import type { ScanResult } from "@/lib/sentinel-data"
 import { useAuth } from "@/lib/auth-context"
@@ -179,94 +180,61 @@ export function SentinelPanel() {
   }, [authLoading, token])
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col bg-[#050505] px-4 lg:px-8" suppressHydrationWarning>
-      {/* Header */}
-      <header className="sticky top-0 z-10 flex items-center justify-between border-b border-[hsl(0,0%,100%)]/[0.06] bg-[#050505]/95 backdrop-blur-md py-4 -mx-4 px-4 lg:-mx-8 lg:px-8">
+    <div className="w-full space-y-5" suppressHydrationWarning>
+      {/* Panel Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zp-outlineVariant pb-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#00F0FF]/20 bg-[#00F0FF]/10">
-            <Shield className="h-5 w-5 text-[#00F0FF]" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-zp-cyan/30 bg-zp-container">
+            <Shield className="h-4 w-4 text-zp-cyan" />
           </div>
           <div>
-            <h1 className="text-base font-bold text-[hsl(0,0%,95%)] tracking-tight">
-              ZeroPhish
-            </h1>
-            <p className="font-mono text-xs text-[hsl(0,0%,45%)]">
-              Phishing Forensics v3.2
+            <h2 className="text-sm font-semibold text-zp-textPrimary tracking-tight">
+              Live Sentinel Feed
+            </h2>
+            <p className="font-mono text-[11px] text-zp-textSecondary">
+              {scanData.scanId ? `Scan ${scanData.scanId}` : "Awaiting live extension or gateway scan"}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
-            <Radio className="h-4 w-4 text-[hsl(0,0%,40%)]" />
-            <span className="font-mono text-xs text-[hsl(0,0%,40%)] uppercase tracking-widest hidden sm:inline">
-              Live Stream
-            </span>
-            <div className="flex rounded-md border border-[hsl(0,0%,100%)]/[0.06] bg-[hsl(0,0%,5%)] overflow-hidden">
-              <div className="px-4 py-2 font-mono text-xs bg-[#00F0FF]/15 text-[#00F0FF]">
-                LIVE
-              </div>
-            </div>
-          </div>
+        <ConnectionStatus status={liveStatus} />
+      </div>
 
-          <div className="flex items-center gap-2">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00F0FF] opacity-75" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#00F0FF]" />
-            </span>
-            <span className="font-mono text-xs text-[#00F0FF]">
-              {liveStatus.toUpperCase()}
-            </span>
-          </div>
-        </div>
-      </header>
+      {/* Status Ticker */}
+      <StatusTicker phase={scanData.phase} />
 
-      {/* Scrollable body with 2-column grid */}
-      <div className="flex-1 overflow-y-auto sentinel-scrollbar py-6">
+      {/* 2-Column Grid Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Left Column */}
         <div className="flex flex-col gap-6">
-          {/* Status Ticker - Full Width */}
-          <StatusTicker phase={scanData.phase} />
-
-          {/* 2-Column Grid Layout */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Left Column */}
-            <div className="flex flex-col gap-6">
-              {/* Threat Gauge Hero */}
-              <motion.div
-                layout
-                className="rounded-xl border border-[hsl(0,0%,100%)]/[0.06] bg-[hsl(0,0%,7%)]/80 backdrop-blur-md"
-              >
-                <ThreatGauge
-                  score={scanData.threatScore}
-                  level={scanData.threatLevel}
-                  phase={scanData.phase}
-                />
-              </motion.div>
-
-              {/* Deep Forensics */}
-              <ForensicsPanel data={scanData} />
-            </div>
-
-            {/* Right Column */}
-            <div className="flex flex-col gap-6">
-              {/* Analysis Pipeline */}
-              <AnalysisPipeline data={scanData} />
-            </div>
-          </div>
-
-          {/* Full Width Bottom Section */}
-          <div className="flex flex-col gap-6">
-            {/* Tech Logs */}
-            <TechLogs data={scanData} open={logsOpen} />
-
-            {/* Action Buttons */}
-            <TacticalActions
-              data={scanData}
-              onToggleLogs={() => setLogsOpen((prev) => !prev)}
-              logsOpen={logsOpen}
+          <motion.div
+            layout
+            className="rounded-xl border border-zp-outlineVariant bg-zp-container/40"
+          >
+            <ThreatGauge
+              score={scanData.threatScore}
+              level={scanData.threatLevel}
+              phase={scanData.phase}
             />
-          </div>
+          </motion.div>
+
+          <ForensicsPanel data={scanData} />
         </div>
+
+        {/* Right Column */}
+        <div className="flex flex-col gap-6">
+          <AnalysisPipeline data={scanData} />
+        </div>
+      </div>
+
+      {/* Diagnostics & Server-backed Actions */}
+      <div className="flex flex-col gap-4">
+        <TechLogs data={scanData} open={logsOpen} />
+        <TacticalActions
+          data={scanData}
+          onToggleLogs={() => setLogsOpen((prev) => !prev)}
+          logsOpen={logsOpen}
+        />
       </div>
     </div>
   )

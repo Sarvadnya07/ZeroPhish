@@ -95,6 +95,7 @@ ehthumbs.db
 .vscode/
 .idea/
 .reticle/
+.worktrees/
 
 # Local ML Model Artifacts & Weights (Never commit heavy binaries or caches)
 /models/

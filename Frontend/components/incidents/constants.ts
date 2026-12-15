@@ -1,16 +1,16 @@
 export const SEVERITY_COLOR: Record<string, string> = {
-  critical: "text-red-400 bg-red-500/10 border-red-500/20",
-  high:     "text-orange-400 bg-orange-500/10 border-orange-500/20",
-  medium:   "text-yellow-400 bg-yellow-500/10 border-yellow-500/20",
-  low:      "text-blue-400 bg-blue-500/10 border-blue-500/20",
-  info:     "text-zinc-400 bg-zinc-500/10 border-zinc-500/20",
+  critical: "text-[#F87171] bg-[#F87171]/10 border-[#F87171]/30",
+  high:     "text-[#FBBF24] bg-[#FBBF24]/10 border-[#FBBF24]/30",
+  medium:   "text-[#22D3EE] bg-[#22D3EE]/10 border-[#22D3EE]/30",
+  low:      "text-[#3B82F6] bg-[#3B82F6]/10 border-[#3B82F6]/30",
+  info:     "text-[#94A3B8] bg-[#94A3B8]/10 border-[#94A3B8]/30",
 };
 
 export const STATUS_COLOR: Record<string, string> = {
-  open:        "text-red-400",
-  triaging:    "text-orange-400",
-  in_progress: "text-yellow-400",
-  resolved:    "text-emerald-400",
-  closed:      "text-zinc-400",
-  false_positive: "text-violet-400",
+  open:           "text-[#F87171]",
+  triaging:       "text-[#FBBF24]",
+  in_progress:    "text-[#22D3EE]",
+  resolved:       "text-[#34D399]",
+  closed:         "text-[#94A3B8]",
+  false_positive: "text-[#3B82F6]",
 };

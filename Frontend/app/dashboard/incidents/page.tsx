@@ -3,8 +3,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import {
-  AlertTriangle, Plus, Filter, MessageSquare, ChevronDown,
-  CheckCircle, Clock, Loader2, X, Flag,
+  AlertTriangle, Plus, MessageSquare, Loader2, X,
 } from "lucide-react";
 import { SEVERITY_COLOR, STATUS_COLOR } from "@/components/incidents/constants";
 import { IncidentModal } from "@/components/incidents/incident-modal";
@@ -18,7 +17,6 @@ export default function IncidentsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [filterStatus, setFilterStatus] = useState("open");
 
-  // Create form state
   const [form, setForm] = useState({ title: "", description: "", severity: "medium", sender: "", subject: "" });
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,16 +57,16 @@ export default function IncidentsPage() {
 
   return (
     <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-white flex items-center gap-2">
-            <AlertTriangle className="w-5 h-5 text-orange-400" /> Incidents
+          <h1 className="text-xl font-bold text-zp-textPrimary flex items-center gap-2">
+            <AlertTriangle className="w-5 h-5 text-[#FBBF24]" /> Incidents
           </h1>
-          <p className="text-sm text-zinc-400 mt-0.5">Report, triage, and track phishing incidents</p>
+          <p className="text-sm text-zp-textSecondary mt-0.5">Report, triage, and track phishing incidents</p>
         </div>
         <button
           onClick={() => setShowCreate(true)}
-          className="flex items-center gap-2 bg-cyan-500/20 border border-cyan-500/30 text-cyan-400 px-4 py-2 rounded-xl text-sm font-medium hover:bg-cyan-500/30 transition-all"
+          className="flex items-center gap-2 bg-zp-cyan text-zp-bg px-4 py-2 rounded-lg text-sm font-semibold hover:bg-zp-cyan/90 transition-colors"
         >
           <Plus className="w-4 h-4" /> Report Incident
         </button>
@@ -78,9 +76,9 @@ export default function IncidentsPage() {
       {stats && (
         <div className="grid grid-cols-3 lg:grid-cols-6 gap-3">
           {["open","triaging","in_progress","resolved","false_positives","total"].map(k => (
-            <div key={k} className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-3 text-center">
-              <div className="text-xl font-bold text-white">{stats[k] ?? 0}</div>
-              <div className="text-[10px] text-zinc-500 capitalize mt-0.5">{k.replace("_"," ")}</div>
+            <div key={k} className="bg-zp-surface border border-zp-outlineVariant rounded-xl p-3 text-center">
+              <div className="text-xl font-bold font-mono text-zp-textPrimary">{stats[k] ?? 0}</div>
+              <div className="text-[11px] text-zp-textSecondary capitalize mt-0.5">{k.replace("_"," ")}</div>
             </div>
           ))}
         </div>
@@ -88,20 +86,20 @@ export default function IncidentsPage() {
 
       {/* Filter */}
       {error && (
-        <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center justify-between">
+        <div className="p-3 rounded-lg bg-[#F87171]/10 border border-[#F87171]/30 text-[#F87171] text-xs flex items-center justify-between">
           <span>{error}</span>
-          <button onClick={() => setError(null)} className="text-red-300 hover:text-white ml-2">Dismiss</button>
+          <button onClick={() => setError(null)} className="text-[#F87171] hover:text-zp-textPrimary ml-2">Dismiss</button>
         </div>
       )}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {["all","open","triaging","in_progress","resolved","false_positive"].map(s => (
           <button
             key={s}
             onClick={() => setFilterStatus(s)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
               filterStatus === s
-                ? "bg-cyan-500/20 border-cyan-500/30 text-cyan-400"
-                : "border-zinc-700 text-zinc-400 hover:border-zinc-500"
+                ? "bg-zp-cyan/15 border-zp-cyan/30 text-zp-cyan"
+                : "border-zp-outlineVariant text-zp-textSecondary hover:border-zp-outline hover:text-zp-textPrimary"
             }`}
           >
             {s.replace("_", " ")}
@@ -112,31 +110,31 @@ export default function IncidentsPage() {
       {/* List */}
       {loading ? (
         <div className="flex justify-center py-16">
-          <Loader2 className="w-6 h-6 text-cyan-400 animate-spin" />
+          <Loader2 className="w-6 h-6 text-zp-cyan animate-spin" />
         </div>
       ) : incidents.length === 0 ? (
-        <div className="text-center py-16 text-zinc-500 text-sm">No incidents found.</div>
+        <div className="text-center py-16 text-zp-textSecondary text-sm">No incidents found.</div>
       ) : (
         <div className="space-y-2">
           {incidents.map((inc: any) => (
             <button
               key={inc.id}
               onClick={() => setSelected(inc)}
-              className="w-full text-left bg-zinc-900/60 border border-zinc-800 hover:border-zinc-600 rounded-xl px-5 py-4 transition-all group"
+              className="w-full text-left bg-zp-surface border border-zp-outlineVariant hover:border-zp-outline rounded-xl px-5 py-4 transition-colors group"
             >
               <div className="flex items-start gap-3">
-                <span className={`mt-0.5 px-2 py-0.5 rounded-full text-xs font-bold border flex-shrink-0 ${SEVERITY_COLOR[inc.severity]}`}>
+                <span className={`mt-0.5 px-2 py-0.5 rounded-full text-xs font-mono font-bold border flex-shrink-0 ${SEVERITY_COLOR[inc.severity]}`}>
                   {inc.severity}
                 </span>
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium text-zinc-200 group-hover:text-white truncate">{inc.title}</div>
-                  <div className="text-xs text-zinc-500 mt-0.5 truncate">{inc.description}</div>
+                  <div className="text-sm font-medium text-zp-textPrimary truncate">{inc.title}</div>
+                  <div className="text-xs text-zp-textSecondary mt-0.5 truncate">{inc.description}</div>
                 </div>
                 <div className="flex flex-col items-end gap-1 flex-shrink-0">
                   <span className={`text-xs font-medium ${STATUS_COLOR[inc.status]}`}>{inc.status.replace("_"," ")}</span>
-                  <span className="text-[10px] text-zinc-600">{new Date(inc.created_at).toLocaleDateString()}</span>
+                  <span className="text-[11px] font-mono text-zp-textSecondary">{new Date(inc.created_at).toLocaleDateString()}</span>
                   {inc.comments?.length > 0 && (
-                    <div className="flex items-center gap-1 text-[10px] text-zinc-600">
+                    <div className="flex items-center gap-1 text-[11px] text-zp-textSecondary">
                       <MessageSquare className="w-3 h-3" />{inc.comments.length}
                     </div>
                   )}
@@ -150,39 +148,39 @@ export default function IncidentsPage() {
       {/* Create modal */}
       {showCreate && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-lg shadow-2xl">
-            <div className="flex items-center justify-between p-5 border-b border-zinc-800">
-              <h2 className="text-base font-semibold text-white">Report New Incident</h2>
-              <button onClick={() => setShowCreate(false)} className="text-zinc-500 hover:text-zinc-200">
+          <div className="bg-zp-surface border border-zp-outlineVariant rounded-xl w-full max-w-lg shadow-2xl">
+            <div className="flex items-center justify-between p-5 border-b border-zp-outlineVariant">
+              <h2 className="text-base font-semibold text-zp-textPrimary">Report New Incident</h2>
+              <button onClick={() => setShowCreate(false)} className="text-zp-textSecondary hover:text-zp-textPrimary">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleCreate} className="p-5 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1.5">Title *</label>
+                <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Title *</label>
                 <input
                   required value={form.title}
                   onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
-                  className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-zp-container border border-zp-outline rounded-lg px-3 py-2 text-sm text-zp-textPrimary focus:outline-none focus:border-zp-cyan"
                   placeholder="Suspicious PayPal impersonation email"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1.5">Description *</label>
+                <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Description *</label>
                 <textarea
                   required rows={3} value={form.description}
                   onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
-                  className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500 resize-none"
+                  className="w-full bg-zp-container border border-zp-outline rounded-lg px-3 py-2 text-sm text-zp-textPrimary focus:outline-none focus:border-zp-cyan resize-none"
                   placeholder="Describe the phishing attempt…"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-zinc-400 mb-1.5">Severity</label>
+                  <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Severity</label>
                   <select
                     value={form.severity}
                     onChange={e => setForm(f => ({ ...f, severity: e.target.value }))}
-                    className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                    className="w-full bg-zp-container border border-zp-outline rounded-lg px-3 py-2 text-sm text-zp-textPrimary focus:outline-none focus:border-zp-cyan"
                   >
                     {["critical","high","medium","low","info"].map(s => (
                       <option key={s} value={s}>{s}</option>
@@ -190,18 +188,18 @@ export default function IncidentsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-zinc-400 mb-1.5">Sender</label>
+                  <label className="block text-xs font-medium text-zp-textSecondary mb-1.5">Sender</label>
                   <input
                     value={form.sender}
                     onChange={e => setForm(f => ({ ...f, sender: e.target.value }))}
-                    className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                    className="w-full bg-zp-container border border-zp-outline rounded-lg px-3 py-2 text-sm text-zp-textPrimary focus:outline-none focus:border-zp-cyan"
                     placeholder="attacker@domain.com"
                   />
                 </div>
               </div>
               <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setShowCreate(false)} className="flex-1 py-2 rounded-xl text-sm text-zinc-400 border border-zinc-700 hover:border-zinc-500">Cancel</button>
-                <button type="submit" disabled={creating} className="flex-1 py-2 rounded-xl text-sm font-medium bg-gradient-to-r from-cyan-500 to-violet-600 text-white disabled:opacity-50">
+                <button type="button" onClick={() => setShowCreate(false)} className="flex-1 py-2 rounded-lg text-sm text-zp-textSecondary border border-zp-outline hover:border-zp-textSecondary">Cancel</button>
+                <button type="submit" disabled={creating} className="flex-1 py-2 rounded-lg text-sm font-semibold bg-zp-cyan text-zp-bg hover:bg-zp-cyan/90 disabled:opacity-50">
                   {creating ? "Creating…" : "Create Incident"}
                 </button>
               </div>

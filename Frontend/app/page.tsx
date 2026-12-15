@@ -15,8 +15,8 @@ export default function RootPage() {
   }, [token, loading, router]);
 
   return (
-    <div className="flex h-screen items-center justify-center bg-[#050505]">
-      <div className="w-8 h-8 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin" />
+    <div className="flex h-screen items-center justify-center bg-zp-bg">
+      <div className="w-8 h-8 border-2 border-zp-cyan border-t-transparent rounded-full animate-spin" />
     </div>
   );
 }

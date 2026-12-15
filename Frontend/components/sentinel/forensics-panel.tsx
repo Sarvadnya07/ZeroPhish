@@ -13,14 +13,18 @@ import {
 } from "lucide-react"
 import type { ScanResult } from "@/lib/sentinel-data"
 
-function SeverityDot({ severity }: { severity: "low" | "medium" | "high" }) {
-  const color =
+function SeverityBadge({ severity }: { severity: "low" | "medium" | "high" }) {
+  const cfg =
     severity === "high"
-      ? "bg-[#FF003C] shadow-[0_0_6px_rgba(255,0,60,0.5)]"
+      ? "border-[#F87171]/30 bg-[#F87171]/10 text-[#F87171]"
       : severity === "medium"
-        ? "bg-[#FF9900] shadow-[0_0_6px_rgba(255,153,0,0.5)]"
-        : "bg-[#00F0FF] shadow-[0_0_6px_rgba(0,240,255,0.5)]"
-  return <span className={`inline-block h-2 w-2 rounded-full ${color}`} />
+        ? "border-[#FBBF24]/30 bg-[#FBBF24]/10 text-[#FBBF24]"
+        : "border-[#22D3EE]/30 bg-[#22D3EE]/10 text-[#22D3EE]"
+  return (
+    <span className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${cfg}`}>
+      {severity}
+    </span>
+  )
 }
 
 export function ForensicsPanel({ data }: { data: ScanResult }) {
@@ -38,31 +42,31 @@ export function ForensicsPanel({ data }: { data: ScanResult }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <h2 className="font-mono text-[10px] font-bold uppercase tracking-widest text-[hsl(0,0%,40%)] px-1">
-        Deep Forensics
+      <h2 className="font-mono text-[11px] font-bold uppercase tracking-widest text-zp-textSecondary px-1">
+        Evidence &amp; Indicators
       </h2>
 
       {/* URL Inspector */}
       {data.urls.length > 0 && (
-        <div className="rounded-lg border border-[hsl(0,0%,100%)]/[0.06] bg-[hsl(0,0%,7%)]/80 backdrop-blur-md overflow-hidden">
+        <div className="rounded-xl border border-zp-outlineVariant bg-zp-surface overflow-hidden">
           <button
             type="button"
             onClick={() => setUrlsOpen(!urlsOpen)}
-            className="flex w-full items-center justify-between p-4"
+            className="flex w-full items-center justify-between p-4 text-left hover:bg-zp-container/40 transition-colors"
           >
             <div className="flex items-center gap-2">
-              <Link2 className="h-4 w-4 text-[hsl(0,0%,50%)]" />
-              <span className="text-sm font-semibold text-[hsl(0,0%,90%)]">
-                URL Inspector
+              <Link2 className="h-4 w-4 text-zp-cyan" />
+              <span className="text-sm font-semibold text-zp-textPrimary">
+                URL Evidence
               </span>
-              <span className="rounded-full bg-[#FF003C]/10 px-2 py-0.5 font-mono text-[10px] text-[#FF003C]">
-                {data.urls.filter((u) => u.suspicious).length} suspicious
+              <span className="rounded-full border border-zp-outlineVariant bg-zp-container px-2 py-0.5 font-mono text-[10px] text-zp-textSecondary">
+                {data.urls.filter((u) => u.suspicious).length} flagged
               </span>
             </div>
             {urlsOpen ? (
-              <ChevronUp className="h-4 w-4 text-[hsl(0,0%,40%)]" />
+              <ChevronUp className="h-4 w-4 text-zp-textSecondary" />
             ) : (
-              <ChevronDown className="h-4 w-4 text-[hsl(0,0%,40%)]" />
+              <ChevronDown className="h-4 w-4 text-zp-textSecondary" />
             )}
           </button>
 
@@ -79,40 +83,39 @@ export function ForensicsPanel({ data }: { data: ScanResult }) {
                   {data.urls.map((url, i) => (
                     <div
                       key={i}
-                      className={`rounded-md border p-3 ${
+                      className={`rounded-lg border p-3 ${
                         url.suspicious
-                          ? "border-[#FF003C]/20 bg-[#FF003C]/5"
-                          : "border-[hsl(0,0%,100%)]/[0.04] bg-[hsl(0,0%,5%)]"
+                          ? "border-[#F87171]/30 bg-[#F87171]/5"
+                          : "border-zp-outlineVariant bg-zp-container/60"
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex flex-col gap-1.5 min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-[10px] uppercase text-[hsl(0,0%,40%)]">
-                              Display
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[10px] uppercase text-zp-textSecondary w-12 shrink-0">
+                              Visible
                             </span>
-                            <span className="font-mono text-xs text-[hsl(0,0%,70%)] truncate">
+                            <span className="font-mono text-xs text-zp-textPrimary truncate">
                               {url.displayText}
                             </span>
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-[10px] uppercase text-[hsl(0,0%,40%)]">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[10px] uppercase text-zp-textSecondary w-12 shrink-0">
                               Target
                             </span>
                             <span
                               className={`font-mono text-xs truncate ${
-                                url.suspicious ? "text-[#FF003C]" : "text-[#00F0FF]"
+                                url.suspicious ? "text-[#F87171]" : "text-zp-cyan"
                               }`}
                             >
                               {url.actualUrl}
                             </span>
                           </div>
                         </div>
-                        {url.suspicious && (
-                          <AlertCircle className="h-4 w-4 shrink-0 text-[#FF003C]" />
-                        )}
-                        {!url.suspicious && (
-                          <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[hsl(0,0%,35%)]" />
+                        {url.suspicious ? (
+                          <AlertCircle className="h-4 w-4 shrink-0 text-[#F87171]" />
+                        ) : (
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0 text-zp-textSecondary" />
                         )}
                       </div>
                     </div>
@@ -124,24 +127,24 @@ export function ForensicsPanel({ data }: { data: ScanResult }) {
         </div>
       )}
 
-      {/* Evidence Drawer */}
+      {/* Evidence Flags */}
       {data.evidence.length > 0 && (
-        <div className="rounded-lg border border-[hsl(0,0%,100%)]/[0.06] bg-[hsl(0,0%,7%)]/80 backdrop-blur-md overflow-hidden">
+        <div className="rounded-xl border border-zp-outlineVariant bg-zp-surface overflow-hidden">
           <button
             type="button"
             onClick={() => setEvidenceOpen(!evidenceOpen)}
-            className="flex w-full items-center justify-between p-4"
+            className="flex w-full items-center justify-between p-4 text-left hover:bg-zp-container/40 transition-colors"
           >
             <div className="flex items-center gap-2">
-              <FileWarning className="h-4 w-4 text-[#FF9900]" />
-              <span className="text-sm font-semibold text-[hsl(0,0%,90%)]">
-                Evidence Flags
+              <FileWarning className="h-4 w-4 text-[#FBBF24]" />
+              <span className="text-sm font-semibold text-zp-textPrimary">
+                Evidence Signals
               </span>
             </div>
             {evidenceOpen ? (
-              <ChevronUp className="h-4 w-4 text-[hsl(0,0%,40%)]" />
+              <ChevronUp className="h-4 w-4 text-zp-textSecondary" />
             ) : (
-              <ChevronDown className="h-4 w-4 text-[hsl(0,0%,40%)]" />
+              <ChevronDown className="h-4 w-4 text-zp-textSecondary" />
             )}
           </button>
 
@@ -156,21 +159,18 @@ export function ForensicsPanel({ data }: { data: ScanResult }) {
               >
                 <div className="flex flex-col gap-2 px-4 pb-4">
                   {data.evidence.map((item, i) => (
-                    <motion.div
+                    <div
                       key={i}
-                      initial={{ opacity: 0, x: -8 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.08 }}
-                      className="flex items-start gap-3 rounded-md border border-[hsl(0,0%,100%)]/[0.04] bg-[hsl(0,0%,5%)] p-3"
+                      className="flex items-start justify-between gap-3 rounded-lg border border-zp-outlineVariant bg-zp-container/60 p-3"
                     >
-                      <SeverityDot severity={item.severity} />
                       <div className="flex flex-col gap-0.5 min-w-0">
-                        <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[hsl(0,0%,45%)]">
+                        <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-zp-textSecondary">
                           {item.category}
                         </span>
-                        <span className="text-xs text-[hsl(0,0%,75%)]">{item.label}</span>
+                        <span className="text-xs text-zp-textPrimary">{item.label}</span>
                       </div>
-                    </motion.div>
+                      <SeverityBadge severity={item.severity} />
+                    </div>
                   ))}
                 </div>
               </motion.div>
@@ -181,22 +181,22 @@ export function ForensicsPanel({ data }: { data: ScanResult }) {
 
       {/* Flagged Excerpts */}
       {data.flaggedExcerpts.length > 0 && (
-        <div className="rounded-lg border border-[hsl(0,0%,100%)]/[0.06] bg-[hsl(0,0%,7%)]/80 backdrop-blur-md overflow-hidden">
+        <div className="rounded-xl border border-zp-outlineVariant bg-zp-surface overflow-hidden">
           <button
             type="button"
             onClick={() => setExcerptOpen(!excerptOpen)}
-            className="flex w-full items-center justify-between p-4"
+            className="flex w-full items-center justify-between p-4 text-left hover:bg-zp-container/40 transition-colors"
           >
             <div className="flex items-center gap-2">
-              <Quote className="h-4 w-4 text-[hsl(0,0%,50%)]" />
-              <span className="text-sm font-semibold text-[hsl(0,0%,90%)]">
+              <Quote className="h-4 w-4 text-zp-textSecondary" />
+              <span className="text-sm font-semibold text-zp-textPrimary">
                 Flagged Excerpts
               </span>
             </div>
             {excerptOpen ? (
-              <ChevronUp className="h-4 w-4 text-[hsl(0,0%,40%)]" />
+              <ChevronUp className="h-4 w-4 text-zp-textSecondary" />
             ) : (
-              <ChevronDown className="h-4 w-4 text-[hsl(0,0%,40%)]" />
+              <ChevronDown className="h-4 w-4 text-zp-textSecondary" />
             )}
           </button>
 
@@ -213,12 +213,12 @@ export function ForensicsPanel({ data }: { data: ScanResult }) {
                   {data.flaggedExcerpts.map((excerpt, i) => (
                     <div
                       key={i}
-                      className="rounded-md border-l-2 border-l-[#FF003C]/50 bg-[hsl(0,0%,5%)] px-3 py-2.5"
+                      className="rounded-lg border border-zp-outlineVariant border-l-2 border-l-[#F87171] bg-zp-container/60 px-3 py-2.5"
                     >
-                      <p className="font-mono text-xs leading-relaxed text-[hsl(0,0%,65%)]">
+                      <p className="font-mono text-xs leading-relaxed text-zp-textSecondary">
                         {excerpt.split("**").map((part, j) =>
                           j % 2 === 1 ? (
-                            <span key={j} className="text-[#FF003C] font-semibold underline decoration-[#FF003C]/40 underline-offset-2">
+                            <span key={j} className="text-zp-textPrimary font-semibold">
                               {part}
                             </span>
                           ) : (

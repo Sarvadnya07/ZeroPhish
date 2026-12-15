@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { evidenceToItems, tier1ReportToScanResult, type Tier1HeuristicItem, type Tier1Report } from "./live-tier1"
+import { LIVE_IDLE_STATE } from "./sentinel-data"
 
 describe("evidenceToItems", () => {
   it("should handle empty or null evidence safely", () => {
@@ -209,8 +210,9 @@ describe("tier1ReportToScanResult", () => {
     }
 
     const result = tier1ReportToScanResult(incompleteReport)
-    expect(result.threatScore).toBe(0)
-    expect(result.threatLevel).toBe("safe")
+    expect(result.threatScore).toBeNull()
+    expect(result.threatLevel).toBe("unknown")
+    expect(result.verdict).toBe("UNKNOWN")
     expect(result.evidence).toEqual([])
     expect(result.urls).toEqual([])
   })
@@ -433,12 +435,88 @@ describe("gatewayScanResponseToScanResult (Authoritative Adapter)", () => {
     expect(result.layersCompleted).toBe(2)
   })
 
-  it("should handle malformed or empty payloads gracefully", () => {
+  it("should handle malformed or empty payloads gracefully as UNKNOWN", () => {
     const result = tier1ReportToScanResult({} as any)
-    expect(result.threatScore).toBe(0)
-    expect(result.threatLevel).toBe("safe")
-    expect(result.layersCompleted).toBe(1)
+    expect(result.threatScore).toBeNull()
+    expect(result.threatLevel).toBe("unknown")
+    expect(result.verdict).toBe("UNKNOWN")
+    expect(result.layersCompleted).toBe(0)
     expect(result.evidence).toEqual([])
+  })
+
+  it("defines LIVE_IDLE_STATE as idle/not-scanned without SAFE or score 0", () => {
+    expect(LIVE_IDLE_STATE.phase).toBe("idle")
+    expect(LIVE_IDLE_STATE.threatLevel).toBe("idle")
+    expect(LIVE_IDLE_STATE.verdict).toBe("NOT_SCANNED")
+    expect(LIVE_IDLE_STATE.threatScore).toBeNull()
+  })
+
+  it("maps UNKNOWN verdict to neutral unknown regardless of score", () => {
+    for (const score of [0, 45, 85, null]) {
+      const result = tier1ReportToScanResult({
+        scan_id: "scan-unknown",
+        verdict: "UNKNOWN",
+        final_score: score,
+        complete: true,
+      } as any)
+      expect(result.verdict).toBe("UNKNOWN")
+      expect(result.threatLevel).toBe("unknown")
+    }
+  })
+
+  it("preserves authoritative Fusion verdict when Tier 3 fails and scrubs secrets from diagnostics", () => {
+    const payload = {
+      scan_id: "scan-t3-fail",
+      timestamp: "2026-12-15T12:00:00Z",
+      final_score: 12,
+      verdict: "SAFE",
+      layers_completed: 3,
+      complete: true,
+      tier3_status: "failed",
+      tier_details: {
+        tier1: { score: 10 },
+        tier2: { score: 14 },
+        tier3: { score: 50, status: "failed" },
+      },
+      tier3: {
+        score: 50,
+        status: "failed",
+        category: "AI_PROVIDER_ERROR",
+        reasoning: "Execution error: invalid key sk-secret1234567890abcdef",
+        provider: "openai",
+      },
+    }
+
+    const result = tier1ReportToScanResult(payload as any)
+    expect(result.verdict).toBe("SAFE")
+    expect(result.threatLevel).toBe("safe")
+    expect(result.threatScore).toBe(12)
+    expect(result.tier3.execution).toBe("failed")
+    expect(result.tier3.providerStatus).toBe("unavailable")
+    expect(result.tier3.markers).toEqual([])
+    expect(result.tier3.intentProfile).toEqual([])
+    expect(result.tier3.notice).toContain("AI explanation unavailable")
+    expect(JSON.stringify(result.diagnostics)).not.toContain("sk-secret1234567890abcdef")
+    expect(JSON.stringify(result.diagnostics)).toContain("[REDACTED_KEY]")
+  })
+
+  it("treats in-flight Processing placeholder as running rather than a threat marker", () => {
+    const payload = {
+      scan_id: "scan-inflight",
+      partial_score: 20,
+      verdict: "SAFE",
+      layers_completed: 2,
+      complete: false,
+      threat_analysis: {
+        category: "Processing",
+        reasoning: "Awaiting AI Analysis",
+      },
+    }
+
+    const result = tier1ReportToScanResult(payload as any)
+    expect(result.tier3.execution).toBe("running")
+    expect(result.tier3.markers).toEqual([])
+    expect(result.tier3.intentProfile).toEqual([])
   })
 })
 

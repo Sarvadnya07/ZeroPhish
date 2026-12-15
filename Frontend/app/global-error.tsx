@@ -10,25 +10,25 @@ export default function GlobalError({
 }) {
   return (
     <html lang="en">
-      <body style={{ background: "#050505", color: "#fff", fontFamily: "system-ui, sans-serif" }}>
+      <body style={{ background: "#0B1120", color: "#F8FAFC", fontFamily: "Inter, system-ui, sans-serif" }}>
         <div
           role="alert"
           style={{ display: "flex", minHeight: "100vh", alignItems: "center", justifyContent: "center", padding: 24 }}
         >
           <div style={{ maxWidth: 420, textAlign: "center" }}>
             <h1 style={{ fontSize: 20, marginBottom: 8 }}>ZeroPhish hit a critical error</h1>
-            <p style={{ fontSize: 14, color: "#a1a1aa", marginBottom: 16 }}>
+            <p style={{ fontSize: 14, color: "#94A3B8", marginBottom: 16 }}>
               Please reload the page. If the problem continues, contact your administrator.
             </p>
             {error.digest && (
-              <p style={{ fontFamily: "monospace", fontSize: 12, color: "#71717a", marginBottom: 16 }}>
+              <p style={{ fontFamily: "monospace", fontSize: 12, color: "#94A3B8", marginBottom: 16 }}>
                 Reference: {error.digest}
               </p>
             )}
             <button
               type="button"
               onClick={reset}
-              style={{ background: "#06b6d4", color: "#000", border: 0, borderRadius: 6, padding: "8px 16px", fontSize: 14 }}
+              style={{ background: "#22D3EE", color: "#0B1120", fontWeight: 600, border: 0, borderRadius: 8, padding: "8px 16px", fontSize: 14 }}
             >
               Reload
             </button>

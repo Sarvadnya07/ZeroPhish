@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildAuthHeaders,
   buildWebFallbackContext,
+  formatTier3Detail,
   isScannableTabUrl,
   normalizeBaseUrl,
   resolveVerdictState,
@@ -46,12 +47,41 @@ test('normalizeBaseUrl strips trailing slash and rejects javascript: URLs', () =
   assert.equal(normalizeBaseUrl('javascript:alert(1)', 'http://127.0.0.1:8001'), 'http://127.0.0.1:8001');
 });
 
-test('resolveVerdictState never renders unrecognized or incomplete verdicts as SAFE', () => {
-  assert.equal(resolveVerdictState('UNKNOWN', 0).label, 'UNKNOWN');
+test('resolveVerdictState keeps UNKNOWN neutral and separates idle/offline from SAFE', () => {
+  for (const score of [0, 45, 85, null]) {
+    const unknownState = resolveVerdictState('UNKNOWN', score);
+    assert.equal(unknownState.label, 'UNKNOWN');
+    assert.equal(unknownState.cssClass, 'unknown');
+    assert.equal(unknownState.range, 'UNRESOLVED');
+  }
   assert.notEqual(resolveVerdictState('UNEXPECTED', 0).cssClass, 'safe');
+  assert.equal(resolveVerdictState('PENDING', null).cssClass, 'pending');
+  assert.equal(resolveVerdictState('PENDING', null).label, 'NOT SCANNED');
   assert.equal(resolveVerdictState('PHISHING', 85).label, 'CRITICAL');
   assert.equal(resolveVerdictState('SAFE', 10).label, 'SAFE');
   assert.equal(resolveVerdictState('OFFLINE', 0).label, 'OFFLINE');
+  assert.equal(resolveVerdictState('OFFLINE', 0).cssClass, 'offline');
+  assert.equal(resolveVerdictState('ERROR', 0).label, 'ERROR');
+  assert.equal(resolveVerdictState('ERROR', 0).cssClass, 'offline');
+});
+
+test('formatTier3Detail returns safe user copy on provider errors and scrubs keys', () => {
+  const failed = formatTier3Detail({
+    tier3_status: 'failed',
+    tier3: { category: 'AI_PROVIDER_ERROR', reasoning: 'Invalid API key sk-1234567890abcdef' },
+  });
+  assert.equal(failed, 'AI explanation unavailable. The risk verdict is based on the completed analysis signals.');
+  assert.ok(!failed.includes('sk-1234567890abcdef'));
+
+  const timedOut = formatTier3Detail({ tier3_status: 'timeout' });
+  assert.ok(timedOut.includes('timed out'));
+
+  const ok = formatTier3Detail({
+    tier3_status: 'complete',
+    tier3: { reasoning: 'Credential lure detected using AIzaSyTestKey1234567890' },
+  });
+  assert.ok(!ok.includes('AIzaSyTestKey1234567890'));
+  assert.ok(ok.includes('[REDACTED_KEY]'));
 });
 
 test('analyzeTier1 detects suspicious urgency and credential cues locally', () => {
@@ -78,4 +108,9 @@ test('MV3 manifest, icons, CSP, and offline assets are valid', () => {
   const html = fs.readFileSync(path.join(__dirname, 'sidepanel.html'), 'utf-8');
   assert.ok(!html.includes('fonts.googleapis.com'), 'External Google Fonts link violates offline MV3 hardening');
   assert.ok(!html.includes('ML Model v2.1'), 'Fake hardcoded telemetry must not be present');
+  assert.ok(html.includes('id="threat-score" class="score-value">—</div>'), 'Initial idle threat score must render —, not 0');
+
+  const css = fs.readFileSync(path.join(__dirname, 'style.css'), 'utf-8');
+  assert.ok(css.includes('--zp-bg: #0B1120'), 'Extension CSS must synchronize Stitch background token');
+  assert.ok(css.includes('.status-pill.unknown'), 'Extension CSS must define neutral .status-pill.unknown');
 });

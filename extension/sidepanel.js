@@ -8,8 +8,10 @@ import { analyzeTier1 } from './tier1.js';
 import {
   buildAuthHeaders,
   buildWebFallbackContext,
+  formatTier3Detail,
   isScannableTabUrl,
   normalizeBaseUrl,
+  redactSecrets,
   resolveVerdictState,
 } from './lib.js';
 
@@ -226,13 +228,29 @@ if (signoutBtn) {
     if (typeof chrome !== 'undefined' && chrome.storage?.local) {
       chrome.storage.local.remove('clerkSessionToken');
     }
+    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      try {
+        chrome.runtime.sendMessage({ type: 'CLEAR_AUTH_STATE' });
+      } catch {
+        // ignore background worker wakeup errors
+      }
+    }
     updateAuthUI(null);
-    setAnalysisSummary('Signed Out', 'Sign in via ZeroPhish Combat Centre to authenticate gateway scans.', '');
+    setAnalysisSummary('Signed Out', 'Sign in via ZeroPhish Email Security Workspace to authenticate gateway scans.', '');
   });
 }
 
-function updateGauge(score) {
-  const value = Math.max(0, Math.min(100, score || 0));
+function updateGauge(score, stateClass = 'idle') {
+  if (gaugeProgress) {
+    gaugeProgress.classList.remove('idle', 'scanning', 'safe', 'suspicious', 'critical', 'unknown');
+    gaugeProgress.classList.add(stateClass);
+  }
+  if (score === null || score === undefined || !Number.isFinite(Number(score))) {
+    if (gaugeProgress) gaugeProgress.style.strokeDashoffset = GAUGE_MAX_OFFSET;
+    if (threatScoreEl) threatScoreEl.innerText = '—';
+    return;
+  }
+  const value = Math.max(0, Math.min(100, Number(score)));
   const offset = GAUGE_MAX_OFFSET - (value / 100) * GAUGE_MAX_OFFSET;
   if (gaugeProgress) gaugeProgress.style.strokeDashoffset = offset;
   if (threatScoreEl) threatScoreEl.innerText = Math.round(value);
@@ -241,14 +259,13 @@ function updateGauge(score) {
 function setVerdict(verdict, score, { preliminary = false } = {}) {
   if (!statusPill) return;
   const resolved = resolveVerdictState(verdict, score);
-  statusPill.classList.remove('safe', 'suspicious', 'critical', 'offline', 'pending');
+  statusPill.classList.remove('safe', 'suspicious', 'critical', 'offline', 'pending', 'unknown');
   statusPill.classList.add(resolved.cssClass);
-  // A verdict computed from Tier 1+2 only can still change once Tier 3 (the
-  // highest-weighted tier) finishes, so label it instead of presenting it as final.
-  const suffix = preliminary ? ' (Preliminary - AI analysis pending)' : '';
+  const suffix = preliminary ? ' (Preliminary)' : '';
   if (verdictText) verdictText.innerText = resolved.label + suffix;
   if (verdictRange) verdictRange.innerText = resolved.range;
   if (verdictIcon) verdictIcon.innerText = resolved.icon;
+  return resolved;
 }
 
 function emitTabVerdict(tabId, verdict) {
@@ -314,12 +331,12 @@ function renderEvidence(evidenceList) {
 }
 
 function resetUI() {
-  updateGauge(0);
-  setVerdict('PENDING', 0);
+  updateGauge(null, 'idle');
+  setVerdict('PENDING', null);
   setAnalysisSummary(
     'Ready for Scan.',
     'No analysis has been run for this page.',
-    'Tier 1 (Local) & Tier 2 (ML) Standby.'
+    'Server Tier 1 & Tier 2 active on scan; AI explanation optional.'
   );
   updatePipeline(1, 'READY', 0);
   updatePipeline(2, 'READY', 0);
@@ -454,7 +471,8 @@ if (scanButton) {
       const isHealthy = await checkBackendHealth();
       if (!isHealthy) {
         setScanningState(false);
-        setVerdict('OFFLINE', 0);
+        updateGauge(null, 'unknown');
+        setVerdict('OFFLINE', null);
         updatePipeline(1, 'Offline', 0);
         updatePipeline(2, 'Offline', 0);
         updatePipeline(3, 'Offline', 0);
@@ -466,8 +484,8 @@ if (scanButton) {
         return;
       }
 
-      setAnalysisSummary('Extracting Context...', 'Reading page/email context...', 'Running Tier 1 heuristics...');
-      updatePipeline(1, 'Analyzing...', 40);
+      setAnalysisSummary('Extracting Context...', 'Reading page/email context...', 'Running client advisory pre-check...');
+      updatePipeline(1, 'Pre-check...', 40);
 
       const emailData = await extractActiveTabContext();
       if (runId !== activeRunId) return;
@@ -475,13 +493,13 @@ if (scanButton) {
       const heur = analyzeTier1(emailData);
       const t1Score = Math.max(0, Math.min(100, Math.round(heur?.t1_score || 0)));
 
-      updateGauge(t1Score);
-      setVerdict(heur?.t1_category, t1Score);
-      updatePipeline(1, 'Complete', 100);
+      updateGauge(t1Score, 'scanning');
+      setVerdict(heur?.t1_category, t1Score, { preliminary: true });
+      updatePipeline(1, 'Advisory', 70);
       setAnalysisSummary(
-        'Tier 1: Local Analysis Complete.',
-        'Submitting to Gateway for Tier 2 ML & OSINT...',
-        heur?.User_Friendly_Summary || 'Heuristic checks evaluated.'
+        'Client Pre-Check Complete (Advisory).',
+        'Submitting to Gateway for authoritative Tier 1 & Tier 2...',
+        heur?.User_Friendly_Summary || 'Heuristic signals collected.'
       );
 
       const sender = emailData.senderEmail || emailData.sender || 'unknown@unknown.com';
@@ -509,7 +527,7 @@ if (scanButton) {
       });
 
       if (gResponse.status === 401 || gResponse.status === 403) {
-        throw new Error(`Authentication required (${gResponse.status}). Please sign in via ZeroPhish Combat Centre.`);
+        throw new Error(`Authentication required (${gResponse.status}). Please sign in via ZeroPhish Email Security Workspace.`);
       }
       if (!gResponse.ok) {
         const errBody = await gResponse.json().catch(() => null);
@@ -522,15 +540,16 @@ if (scanButton) {
       const gScanId = gData.scan_id;
       const partialScore = Math.round(gData.partial_score ?? t1Score);
 
-      updateGauge(partialScore);
+      updateGauge(partialScore, 'scanning');
       setVerdict(gData.verdict, partialScore, { preliminary: true });
       emitTabVerdict(lastScannedTabId, gData.verdict);
+      updatePipeline(1, 'Verified', 100);
       updatePipeline(2, 'Complete', 100);
 
-      updatePipeline(3, 'Analyzing...', 25);
+      updatePipeline(3, 'Running...', 25);
       setAnalysisSummary(
-        'Tier 2: ML & Metadata Complete.',
-        'Analyzing semantic patterns with Tier 3 AI...',
+        'Tier 1 & Tier 2 Verified.',
+        'Running optional Tier 3 AI explanation in background...',
         `Domain analysis: ${gData.tier2?.domain_analysis?.status || 'OK'}`
       );
 
@@ -552,7 +571,8 @@ if (scanButton) {
           if (sRes.status === 401 || sRes.status === 403) {
             clearPoll();
             setScanningState(false);
-            setVerdict('ERROR', 0);
+            updateGauge(null, 'unknown');
+            setVerdict('ERROR', null);
             setAnalysisSummary('Session Expired', `Gateway returned HTTP ${sRes.status}.`, 'Please sign in again.');
             return;
           }
@@ -597,8 +617,9 @@ if (scanButton) {
     } catch (err) {
       if (runId !== activeRunId) return;
       setScanningState(false);
-      setVerdict('ERROR', 0);
-      setAnalysisSummary('Scan Failed', 'Could not complete security scan.', toErrorMessage(err));
+      updateGauge(null, 'unknown');
+      setVerdict('ERROR', null);
+      setAnalysisSummary('Scan Failed', 'Could not complete security scan.', redactSecrets(toErrorMessage(err)));
       updatePipeline(1, 'Error', 0);
       updatePipeline(2, 'Error', 0);
       updatePipeline(3, 'Error', 0);
@@ -608,23 +629,33 @@ if (scanButton) {
 
 function finishScanWithResult(result) {
   const isComplete = result.complete === true;
+  const rawVerdict = String(result?.verdict || 'UNKNOWN').toUpperCase();
   const hasFinal = typeof result.final_score === 'number';
-  const finalScore = Math.round(hasFinal ? result.final_score : (result.partial_score ?? 0));
+  const hasPartial = typeof result.partial_score === 'number';
+  const numericScore = hasFinal ? result.final_score : (hasPartial ? result.partial_score : null);
+  const finalScore = numericScore !== null ? Math.round(numericScore) : null;
 
-  updateGauge(finalScore);
-  setVerdict(result.verdict, finalScore);
-  emitTabVerdict(lastScannedTabId, result.verdict);
+  const resolved = setVerdict(rawVerdict, finalScore);
+  const gaugeClass = resolved?.cssClass === 'critical'
+    ? 'critical'
+    : resolved?.cssClass === 'suspicious'
+      ? 'suspicious'
+      : resolved?.cssClass === 'safe'
+        ? 'safe'
+        : 'unknown';
+  updateGauge(finalScore, gaugeClass);
+  emitTabVerdict(lastScannedTabId, resolved?.label || rawVerdict);
 
-  updatePipeline(1, 'Complete', 100);
+  updatePipeline(1, 'Verified', 100);
   updatePipeline(2, 'Complete', 100);
 
   if (result.tier3_status === 'complete' && result.tier3) {
     updatePipeline(3, 'Complete', 100);
   } else if (result.tier3_status === 'failed') {
-    updatePipeline(3, 'Failed', 100);
+    updatePipeline(3, 'Unavailable', 100);
   } else if (result.tier3_status === 'timeout') {
     updatePipeline(3, 'Timeout', 100);
-  } else if (result.tier3_status === 'skipped') {
+  } else if (result.tier3_status === 'skipped' || result.tier3_status === 'unavailable') {
     updatePipeline(3, 'Skipped', 100);
   } else {
     updatePipeline(3, 'Incomplete', 100);
@@ -638,25 +669,23 @@ function finishScanWithResult(result) {
 
   setScanningState(false);
 
-  const scoreLabel = hasFinal ? 'Overall Threat Score' : 'Partial Threat Score (Tier 3 incomplete)';
+  const scoreLabel = hasFinal ? 'Risk Score' : 'Baseline Risk Score';
   let detailLine;
   if (requiresVisual) {
     detailLine = 'Visual verification required: screenshot analysis did not complete.';
-  } else if (result.tier3?.reasoning) {
-    detailLine = result.tier3.reasoning;
-  } else if (isComplete) {
-    detailLine = 'Analysis complete.';
   } else {
-    detailLine = 'Tier 3 AI analysis did not complete; this result is partial.';
+    detailLine = formatTier3Detail(result);
   }
 
   setAnalysisSummary(
-    `Verdict: ${result.verdict || 'UNKNOWN'}`,
-    `${scoreLabel}: ${finalScore}/100`,
+    `Verdict: ${resolved?.label || rawVerdict}`,
+    finalScore !== null ? `${scoreLabel}: ${finalScore}/100` : 'Score: Unresolved',
     detailLine
   );
 
-  renderEvidence(result.combined_evidence || result.tier1?.evidence || []);
+  renderEvidence((result.combined_evidence || result.tier1?.evidence || []).map((item) =>
+    typeof item === 'string' ? redactSecrets(item) : item
+  ));
 }
 
 if (visualCheckBtn) {
@@ -698,7 +727,7 @@ if (visualCheckBtn) {
       }, 12000);
 
       if (res.status === 401 || res.status === 403) {
-        throw new Error(`Authentication required (${res.status}). Sign in via ZeroPhish Combat Centre.`);
+        throw new Error(`Authentication required (${res.status}). Sign in via ZeroPhish Email Security Workspace.`);
       }
       if (!res.ok) throw new Error(`Vision backend returned HTTP ${res.status}`);
       const data = await res.json();
@@ -709,9 +738,9 @@ if (visualCheckBtn) {
         (visionStatus === 'SUCCESS' || visionStatus === 'HEURISTIC_FALLBACK') && visualScore !== null;
 
       if (!visionCompleted) {
-        updatePipeline(3, visionStatus === 'TIMEOUT' ? 'Timeout' : 'Failed', 100);
-        updateGauge(0);
-        setVerdict('UNKNOWN', 0);
+        updatePipeline(3, visionStatus === 'TIMEOUT' ? 'Timeout' : 'Unavailable', 100);
+        updateGauge(null, 'unknown');
+        setVerdict('UNKNOWN', null);
         const reason =
           (Array.isArray(data?.findings) && data.findings.join(' ')) ||
           data?.error_category ||
@@ -719,34 +748,35 @@ if (visualCheckBtn) {
         setAnalysisSummary(
           'Visual Check Inconclusive.',
           `Vision analysis did not complete (status: ${visionStatus || 'UNKNOWN'}).`,
-          reason
+          redactSecrets(reason)
         );
       } else {
         const score = Math.round(visualScore);
-        updateGauge(score);
 
         if (data.is_phishing) {
+          updateGauge(score, 'critical');
           setVerdict('CRITICAL', score);
           emitTabVerdict(tab.id, 'CRITICAL');
           setAnalysisSummary(
             'SPOOFED PORTAL DETECTED!',
             `Brand spoofed: ${data.matched_brand || 'Unknown Target'}`,
-            data.reasoning || 'Visual portal layout matches high-risk phishing signatures.'
+            redactSecrets(data.reasoning || 'Visual portal layout matches high-risk phishing signatures.')
           );
           updatePipeline(3, 'Intercepted', 100);
         } else {
+          updateGauge(score, 'safe');
           setVerdict('SAFE', score);
           emitTabVerdict(tab.id, 'SAFE');
           setAnalysisSummary(
             'Visual Checks Passed.',
             'Page visual layout matches authentic domain structure.',
-            data.reasoning || 'No deceptive logo or brand spoofing patterns detected.'
+            redactSecrets(data.reasoning || 'No deceptive logo or brand spoofing patterns detected.')
           );
           updatePipeline(3, 'Verified', 100);
         }
       }
     } catch (e) {
-      setAnalysisSummary('Visual Check Failed', toErrorMessage(e), '');
+      setAnalysisSummary('Visual Check Failed', redactSecrets(toErrorMessage(e)), '');
     } finally {
       visualCheckBtn.innerHTML = 'QUICK VISUAL CHECK';
       visualCheckBtn.disabled = false;
