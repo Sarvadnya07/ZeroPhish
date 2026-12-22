@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "policy": "Only exact package+version+advisory matches with unexpired review_by dates are permitted. All other vulnerabilities fail CI.",
+  "exceptions": [
+    {
+      "id": "CVE-2026-137940",
+      "package": "pillow",
+      "version": "13.0.0",
+      "aliases": [],
+      "vulnerability_summary": "Integer overflow in ImageMath integer division/modulo on mode I TIFF images (INT32_MIN / -1).",
+      "fix_available": false,
+      "reachability": "Unreachable in current ZeroPhish code: Backend/vision/security.py is the only production Pillow import; it verifies PNG/JPEG/WebP/GIF magic bytes and rejects TIFF before reaching Pillow, enforces dimension/pixel/size caps (4096x4096, 16M px, 5MB), and never imports or calls ImageMath.",
+      "mitigation": "Pre-decode magic-byte allowlist rejects TIFF; MAX_IMAGE_PIXELS=16000000; convert('RGB') only; no ImageMath usage.",
+      "residual_risk": "Low (accepted temporary residual risk while Pillow 13.0.0 remains the latest upstream release with no patched version on PyPI).",
+      "owner": "ZeroPhish Security Maintainers",
+      "approved_on": "2026-12-23",
+      "review_by": "2027-03-31",
+      "removal_condition": "Remove immediately once an upstream Pillow release patching CVE-2026-137940 is published and installed."
+    }
+  ]
+}

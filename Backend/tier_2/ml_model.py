@@ -193,6 +193,8 @@ class PhishingMLModel:
                     tokenizer = tokenizer_cls.from_pretrained(self.model_name, cache_dir=self.cache_dir, local_files_only=True)
                     model = model_cls.from_pretrained(self.model_name, cache_dir=self.cache_dir, local_files_only=True)
                 except Exception:
+                    if os.getenv("HF_MODEL_ALLOW_DOWNLOAD", "false").lower() != "true":
+                        raise
                     tokenizer = tokenizer_cls.from_pretrained(self.model_name, cache_dir=self.cache_dir)
                     model = model_cls.from_pretrained(self.model_name, cache_dir=self.cache_dir)
                 if hasattr(model, "to"):

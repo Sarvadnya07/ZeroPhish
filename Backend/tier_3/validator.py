@@ -138,10 +138,13 @@ def validate_and_normalize_response(
         }
         err_cat = cat_map.get(raw_resp.status, "AI_PROVIDER_ERROR")
         err_reason = raw_resp.error_message or f"Provider execution failed with status: {raw_resp.status.value}"
+        prefix = f"Semantic analysis failed ({err_cat}): "
+        while err_reason.startswith(prefix):
+            err_reason = err_reason[len(prefix):]
         return T3Result(
             threat_score=fallback_score,
             category=err_cat,
-            reasoning=f"Semantic analysis failed ({err_cat}): {err_reason}",
+            reasoning=f"{prefix}{err_reason}",
             flagged_phrases=[],
             requires_visual_check=False,
             confidence=0.0,
