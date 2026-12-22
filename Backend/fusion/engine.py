@@ -9,6 +9,7 @@ monotonic, explainable security verdicts.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from .models import (
@@ -28,6 +29,19 @@ THRESHOLD_SAFE = 30.0
 THRESHOLD_SUSPICIOUS = 70.0
 
 
+def _safe_finite_score(value: Any) -> Optional[float]:
+    """Return a clamped finite float in [0.0, 100.0], or None for None/bool/NaN/Inf/invalid."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(f):
+        return None
+    return max(0.0, min(100.0, f))
+
+
 def determine_canonical_verdict(
     score: Optional[float],
     is_degraded: bool = False,
@@ -39,12 +53,13 @@ def determine_canonical_verdict(
     SAFE: Score < 30.0 AND deterministic evaluation completed cleanly.
     SUSPICIOUS: 30.0 <= Score < 70.0 (or fail-safe degraded state).
     CRITICAL: Score >= 70.0.
-    UNKNOWN: Deterministic evaluation could not run or returned no valid data.
+    UNKNOWN: Deterministic evaluation could not run or returned no valid finite score.
     """
-    if score is None or not deterministic_evaluated:
+    if not deterministic_evaluated:
         return "UNKNOWN"
-
-    clamped = max(0.0, min(100.0, float(score)))
+    clamped = _safe_finite_score(score)
+    if clamped is None:
+        return "UNKNOWN"
 
     if clamped >= THRESHOLD_SUSPICIOUS:
         return "CRITICAL"
@@ -68,14 +83,14 @@ def calculate_partial_score(
     If one tier is unavailable, the available server-authoritative tier provides 100% of the baseline.
     If neither tier is available, returns None (insufficient evidence; cannot evaluate).
     """
-    if tier1_score is not None and tier2_score is not None:
-        t1 = max(0.0, min(100.0, float(tier1_score)))
-        t2 = max(0.0, min(100.0, float(tier2_score)))
+    t1 = _safe_finite_score(tier1_score)
+    t2 = _safe_finite_score(tier2_score)
+    if t1 is not None and t2 is not None:
         return round((t1 * 0.40) + (t2 * 0.60), 2)
-    elif tier1_score is not None:
-        return round(max(0.0, min(100.0, float(tier1_score))), 2)
-    elif tier2_score is not None:
-        return round(max(0.0, min(100.0, float(tier2_score))), 2)
+    elif t1 is not None:
+        return round(t1, 2)
+    elif t2 is not None:
+        return round(t2, 2)
     else:
         return None
 
@@ -112,14 +127,15 @@ def calculate_fused_score(
     If no tiers participated, returns (None, {}).
     """
     scores: Dict[str, float] = {}
-    if tier1_score is not None:
-        scores["tier1"] = max(0.0, min(100.0, float(tier1_score)))
-    if tier2_score is not None:
-        scores["tier2"] = max(0.0, min(100.0, float(tier2_score)))
-    if tier3_score is not None:
-        scores["tier3"] = max(0.0, min(100.0, float(tier3_score)))
-    if vision_score is not None:
-        scores["vision"] = max(0.0, min(100.0, float(vision_score)))
+    for key, val in (
+        ("tier1", tier1_score),
+        ("tier2", tier2_score),
+        ("tier3", tier3_score),
+        ("vision", vision_score),
+    ):
+        safe = _safe_finite_score(val)
+        if safe is not None:
+            scores[key] = safe
 
     if not scores:
         return None, {}
