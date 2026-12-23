@@ -22,7 +22,8 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+    pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt && \
+    pip install --no-cache-dir --upgrade "msgpack==1.2.4" "setuptools==84.2.1" "urllib3==2.8.1"
 
 # --- Stage 2: Hardened Runtime ---
 FROM python:3.13-slim AS runner
