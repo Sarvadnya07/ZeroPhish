@@ -23,8 +23,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt && \
-    pip install --no-cache-dir --upgrade "msgpack==1.2.4" "setuptools==84.2.1" "urllib3==2.8.1" && \
-    python -c "import pathlib, shutil; hits = sorted(set(list(pathlib.Path('/opt/venv').rglob('*setuptools*70.3*')) + list(pathlib.Path('/opt/venv').rglob('*pip*')))); print('CLEAN_CANDIDATES:', [str(p) for p in hits if '70.3' in p.name]); [shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True) for p in pathlib.Path('/opt/venv').rglob('*setuptools*70.3*')]"
+    pip install --no-cache-dir --upgrade "msgpack==1.2.4" "setuptools==84.2.1" "urllib3==2.8.1"
 
 # --- Stage 2: Hardened Runtime ---
 FROM python:3.13-slim AS runner
