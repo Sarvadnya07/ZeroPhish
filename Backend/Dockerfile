@@ -41,8 +41,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Principle of Least Privilege: Create unprivileged application user & group (UID 10001)
+# and remove unused base-image global pip/setuptools/wheel (runtime uses /opt/venv only)
 RUN groupadd -g 10001 appgroup && \
-    useradd -u 10001 -g appgroup -s /bin/bash -m appuser
+    useradd -u 10001 -g appgroup -s /bin/bash -m appuser && \
+    rm -rf /usr/local/lib/python3.13/site-packages/pip* \
+           /usr/local/lib/python3.13/site-packages/setuptools* \
+           /usr/local/lib/python3.13/site-packages/wheel* \
+           /usr/local/bin/pip*
 
 # Copy virtual environment from builder stage
 COPY --from=builder --chown=appuser:appgroup /opt/venv /opt/venv
