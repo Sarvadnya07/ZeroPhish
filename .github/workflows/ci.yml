@@ -107,6 +107,7 @@ jobs:
           ZEROPHISH_VERSION: 1.0.0-ci
           GIT_COMMIT_SHA: ${{ github.sha }}
           TEST_REAL_REDIS_URL: redis://127.0.0.1:6379/15
+          TEST_POSTGRES_URL: postgresql+psycopg2://zerophish:ci_test_password@127.0.0.1:5432/zerophish_test
           HF_MODEL_ALLOW_DOWNLOAD: "false"
           REQUIRE_REAL_ML_MODEL: "1"
         run: |
@@ -264,7 +265,18 @@ jobs:
           context: ./Backend
           file: ./Backend/Dockerfile
           push: false
+          load: true
           tags: zerophish/backend:${{ github.sha }}
+
+      - name: Scan backend image with Trivy (JSON report)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: zerophish/backend:${{ github.sha }}
+          format: json
+          output: trivy-backend.json
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+          ignore-unfixed: false
 
       - name: Build frontend production image (verification only)
         uses: docker/build-push-action@471d1dc4e07e5cdedd4c2171150001c434f0b7a4 # v6.15.0
@@ -272,6 +284,59 @@ jobs:
           context: .
           file: ./Frontend/Dockerfile
           push: false
+          load: true
           build-args: |
             NEXT_PUBLIC_GATEWAY_URL=http://localhost:8001
           tags: zerophish/frontend:${{ github.sha }}
+
+      - name: Scan frontend image with Trivy (JSON report)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: zerophish/frontend:${{ github.sha }}
+          format: json
+          output: trivy-frontend.json
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+          ignore-unfixed: false
+
+      - name: Upload Trivy scan artifacts
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        if: always()
+        with:
+          name: trivy-container-scans-${{ github.sha }}
+          path: |
+            trivy-backend.json
+            trivy-frontend.json
+          retention-days: 14
+
+      - name: Summarize Trivy container findings
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          for label, fname in (("backend", "trivy-backend.json"), ("frontend", "trivy-frontend.json")):
+              p = pathlib.Path(fname)
+              if not p.exists():
+                  print(f"{label}: MISSING ({fname})")
+                  continue
+              data = json.loads(p.read_text(encoding="utf-8"))
+              crit = high = fixable_crit = fixable_high = 0
+              sample = []
+              for res in data.get("Results") or []:
+                  for v in res.get("Vulnerabilities") or []:
+                      sev = v.get("Severity", "")
+                      has_fix = bool(v.get("FixedVersion"))
+                      if sev == "CRITICAL":
+                          crit += 1
+                          if has_fix:
+                              fixable_crit += 1
+                      elif sev == "HIGH":
+                          high += 1
+                          if has_fix:
+                              fixable_high += 1
+                      if len(sample) < 10 and sev in ("CRITICAL", "HIGH"):
+                          sample.append(f"{sev} {v.get('VulnerabilityID')} {v.get('PkgName')}@{v.get('InstalledVersion')} fix={v.get('FixedVersion') or 'NONE'}")
+              print(f"{label}: CRITICAL={crit} (fixable={fixable_crit}), HIGH={high} (fixable={fixable_high})")
+              for line in sample:
+                  print(f"  - {line}")
+          PY
