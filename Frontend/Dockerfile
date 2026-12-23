@@ -32,7 +32,9 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0
 
 RUN groupadd -g 10001 appgroup && \
-    useradd -u 10001 -g appgroup -s /bin/bash -m appuser
+    useradd -u 10001 -g appgroup -s /bin/bash -m appuser && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 COPY --from=builder --chown=appuser:appgroup /workspace/Frontend/public ./public
 COPY --from=builder --chown=appuser:appgroup /workspace/Frontend/.next/standalone ./
