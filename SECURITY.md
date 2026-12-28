@@ -18,23 +18,13 @@ We actively support the latest release. Security patches are backported as neede
 
 **Please do NOT open a public GitHub issue for security vulnerabilities.**
 
-Report vulnerabilities privately via:
-
-- **GitHub Security Advisories**: Go to the Security tab → Advisories → Report a vulnerability
-- **Email**: `security@zerophish.local` (we will respond within 48 hours)
+Report vulnerabilities privately through **GitHub Private Vulnerability Reporting**: open the repository's Security tab → Advisories → Report a vulnerability. No public security-reporting email or response-time SLA is currently published.
 
 ### What to include:
 - A clear description of the vulnerability.
 - Steps to reproduce (PoC or code snippet if possible).
 - Impact assessment (CVSS score if available).
 - Your contact information (for follow-up).
-
-### Response Timeline:
-- **Acknowledgement**: Within 48 hours.
-- **Triage**: Within 5 business days.
-- **Fix for critical issues**: Within 7 days.
-- **Fix for high/medium issues**: Within 30 days.
-- **Low/informational**: Will be prioritised in the next release cycle.
 
 ---
 
